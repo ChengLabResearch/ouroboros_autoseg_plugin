@@ -13,7 +13,7 @@ const VARIANTS = {
 		cargoHome: '/usr/local/cargo',
 		baseStages: ['builder', 'runtime'],
 		targetStages: ['test', 'runtime'],
-		inputPaths: ['tests', 'licenses/LICENSE', 'licenses/LICENSE-SAM']
+		inputPaths: ['tests', 'licenses/LICENSE', 'licenses/LICENSE-SAM', 'licenses/LICENSE-CLIP']
 	},
 	cuda: {
 		nativeStage: 'cuda-builder-base',
@@ -93,6 +93,7 @@ export async function buildFingerprint({
 		join(backendRoot, 'about.hbs'),
 		join(backendRoot, 'about.toml'),
 		join(backendRoot, 'src'),
+		join(backendRoot, 'assets', 'tokenizer.json'),
 		...variantConfig.inputPaths.map((path) => join(backendRoot, path)),
 		join(root, 'scripts', 'backend-build-fingerprint.mjs')
 	]

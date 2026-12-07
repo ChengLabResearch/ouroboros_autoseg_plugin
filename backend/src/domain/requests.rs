@@ -37,12 +37,84 @@ impl InputWindowOptions {
     }
 }
 
+/// The wire format defaults to trace for clients predating box prompts.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "PromptFields", into = "PromptFields")]
+pub enum PromptSelection {
+    #[default]
+    Trace,
+    Box(std::sync::Arc<crate::imaging::input_window::PixelBounds>),
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum PromptMode {
+    #[default]
+    Trace,
+    Box,
+}
+
+#[derive(Serialize, Deserialize)]
+struct BoxField {
+    frame_index: usize,
+    #[serde(flatten)]
+    bounds: crate::imaging::input_window::PixelBounds,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PromptFields {
+    #[serde(default)]
+    prompt_mode: PromptMode,
+    box_prompt: Option<BoxField>,
+}
+
+impl TryFrom<PromptFields> for PromptSelection {
+    type Error = &'static str;
+    fn try_from(fields: PromptFields) -> Result<Self, Self::Error> {
+        match (fields.prompt_mode, fields.box_prompt) {
+            (PromptMode::Trace, None) => Ok(Self::Trace),
+            (PromptMode::Trace, Some(_)) => Err("trace mode cannot include a box_prompt"),
+            (PromptMode::Box, None) => Err("box mode requires a box_prompt"),
+            (PromptMode::Box, Some(rect)) if rect.frame_index != 0 => {
+                Err("box_prompt must be on frame 0")
+            }
+            (PromptMode::Box, Some(rect))
+                if rect.bounds.left >= rect.bounds.right
+                    || rect.bounds.top >= rect.bounds.bottom =>
+            {
+                Err("box_prompt must have positive width and height")
+            }
+            (PromptMode::Box, Some(rect)) => Ok(Self::Box(rect.bounds.into())),
+        }
+    }
+}
+
+impl From<PromptSelection> for PromptFields {
+    fn from(selection: PromptSelection) -> Self {
+        match selection {
+            PromptSelection::Trace => Self {
+                prompt_mode: PromptMode::Trace,
+                box_prompt: None,
+            },
+            PromptSelection::Box(bounds) => Self {
+                prompt_mode: PromptMode::Box,
+                box_prompt: Some(BoxField {
+                    frame_index: 0,
+                    bounds: *bounds,
+                }),
+            },
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProcessRequest {
     pub file_path: String,
     pub output_file: String,
     pub model_type: String,
     pub predictor_type: String,
+    #[serde(flatten)]
+    pub prompt: PromptSelection,
     #[serde(default)]
     pub keep_centerline_component: bool,
     #[serde(default)]
@@ -74,6 +146,12 @@ impl ProcessRequest {
             options.validate()?;
         }
 
+        if matches!(self.prompt, PromptSelection::Box(_)) && self.predictor_type != "VideoPredictor"
+        {
+            return Err(AppError::bad_request(
+                "Box mode requires VideoPredictor to propagate the frame-0 prompt",
+            ));
+        }
         match self.predictor_type.as_str() {
             "ImagePredictor" | "VideoPredictor" => Ok(()),
             _ => Err(AppError::bad_request(format!(
@@ -228,5 +306,43 @@ mod tests {
         }
         .validate()
         .unwrap();
+    }
+}
+
+#[cfg(test)]
+mod box_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn box_mode_requires_one_nonempty_rectangle_on_frame_zero_and_video() {
+        let fields = json!({"prompt_mode":"box","box_prompt":{"frame_index":0,"left":0,"top":0,"right":400,"bottom":200}});
+        let base = json!({"file_path":"in.tif","output_file":"out.tif","model_type":"sam3","predictor_type":"VideoPredictor"});
+        let parse = |fields: serde_json::Value| {
+            let mut body = base.clone();
+            body.as_object_mut()
+                .unwrap()
+                .extend(fields.as_object().unwrap().clone());
+            serde_json::from_value::<ProcessRequest>(body)
+        };
+        let mut request = parse(fields.clone()).unwrap();
+        request.validate().unwrap();
+        request.predictor_type = "ImagePredictor".into();
+        assert!(request
+            .validate()
+            .unwrap_err()
+            .to_string()
+            .contains("VideoPredictor"));
+        assert!(parse(json!({"prompt_mode":"box"})).is_err());
+        let mut later = fields.clone();
+        later["box_prompt"]["frame_index"] = 1.into();
+        assert!(parse(later).is_err());
+        let mut empty = fields.clone();
+        empty["box_prompt"]["right"] = 0.into();
+        assert!(parse(empty).is_err());
+        let mut mixed = fields;
+        mixed["prompt_mode"] = "trace".into();
+        assert!(parse(mixed).is_err());
+        assert_eq!(parse(json!({})).unwrap().prompt, PromptSelection::Trace);
     }
 }

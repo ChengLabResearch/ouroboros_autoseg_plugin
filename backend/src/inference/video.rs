@@ -4,14 +4,33 @@ use async_trait::async_trait;
 
 use crate::{
     error::AppError,
-    imaging::input_window::SharedInputWindow,
+    imaging::input_window::{PixelBounds, SharedInputWindow},
     inference::{image::PointPrompt, SegmentationOutput},
 };
 
 #[derive(Debug, Clone)]
-pub struct VideoFramePrompt {
-    pub frame_index: usize,
-    pub points: Vec<PointPrompt>,
+pub enum VideoFramePrompt {
+    Points {
+        frame_index: usize,
+        points: Vec<PointPrompt>,
+    },
+    FirstFrameBox(Arc<PixelBounds>),
+}
+
+impl VideoFramePrompt {
+    pub fn frame_index(&self) -> usize {
+        match self {
+            Self::Points { frame_index, .. } => *frame_index,
+            Self::FirstFrameBox(_) => 0,
+        }
+    }
+
+    pub fn points(&self) -> &[PointPrompt] {
+        match self {
+            Self::Points { points, .. } => points,
+            Self::FirstFrameBox(_) => &[],
+        }
+    }
 }
 
 pub type FrameProgressCallback = Arc<dyn Fn(usize, usize) + Send + Sync>;

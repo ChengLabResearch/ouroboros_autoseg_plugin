@@ -193,7 +193,10 @@ fn run_video_inference(
         handle.tracker.config().predictor.hotstart_delay,
     )?;
     let session_config = configured_low_memory_video_session()?;
-    let session_options = session_config.options.clone();
+    let mut session_options = session_config.options.clone();
+    if matches!(prompts.first(), Some(VideoFramePrompt::FirstFrameBox(_))) {
+        session_options.tokenizer_path = Some(crate::config::bundled_tokenizer_path());
+    }
     info!(
         state_profile = session_config.state_profile.as_str(),
         offload_state_to_cpu = session_options.offload_state_to_cpu,
@@ -234,11 +237,11 @@ fn run_video_inference(
 
             register_single_trajectory_prompts(prompts, |vfp, obj_id| {
                 warn_if_video_prompt_truncated(vfp, tracker_ref.config());
-                let session_prompt = build_session_prompt(&vfp.points, frame_width, frame_height);
+                let session_prompt = build_session_prompt(vfp, frame_width, frame_height);
                 predictor
                     .add_prompt(
                         &session_id,
-                        vfp.frame_index,
+                        vfp.frame_index(),
                         session_prompt,
                         obj_id,
                         true,
@@ -482,10 +485,10 @@ fn warn_if_video_prompt_truncated(
     tracker_config: &sam3::Sam3TrackerConfig,
 ) {
     let configured_point_cap = tracker_config.predictor.max_point_num_in_prompt_enc;
-    if configured_point_cap > 0 && prompt.points.len() > configured_point_cap {
+    if configured_point_cap > 0 && prompt.points().len() > configured_point_cap {
         warn!(
-            frame_index = prompt.frame_index,
-            supplied_point_count = prompt.points.len(),
+            frame_index = prompt.frame_index(),
+            supplied_point_count = prompt.points().len(),
             configured_point_cap,
             "SAM3 video runtime will truncate prompt points to the configured encoder cap"
         );
@@ -938,7 +941,7 @@ mod tests {
                 z: 0.0,
                 origin: AnnotationOrigin::Metadata,
             }]);
-            let prompts = Arc::from(vec![VideoFramePrompt {
+            let prompts = Arc::from(vec![VideoFramePrompt::Points {
                 frame_index: 0,
                 points: vec![PointPrompt::positive(
                     16.0,
@@ -1248,7 +1251,7 @@ mod tests {
     #[test]
     fn video_prompt_registration_reuses_one_object_for_fifty_annotations() {
         let prompts = (0..50usize)
-            .map(|annotation_index| VideoFramePrompt {
+            .map(|annotation_index| VideoFramePrompt::Points {
                 // Representative z distribution whose independent-object workload is
                 // the measured 142,384 remaining object-frame evaluations.
                 frame_index: match annotation_index {
@@ -1277,7 +1280,7 @@ mod tests {
         assert!(requested_ids[1..].iter().all(|id| *id == Some(7)));
         let independent_object_workload = prompts
             .iter()
-            .map(|prompt| 4_901 - prompt.frame_index)
+            .map(|prompt| 4_901 - prompt.frame_index())
             .sum::<usize>();
         assert_eq!(independent_object_workload, 142_384);
         assert_eq!(4_901 * 1, 4_901, "one object-frame evaluation per frame");
@@ -1285,7 +1288,7 @@ mod tests {
 
     #[test]
     fn video_prompt_adapter_retains_overflow_and_reports_actual_tracker_cap() {
-        let prompt = VideoFramePrompt {
+        let prompt = VideoFramePrompt::Points {
             frame_index: 12,
             points: std::iter::once(PointPrompt::positive(
                 50.0,
@@ -1295,7 +1298,7 @@ mod tests {
             .chain((0..16).map(|index| PointPrompt::negative(index as f32, 0.0)))
             .collect(),
         };
-        let session_prompt = build_session_prompt(&prompt.points, 100, 100);
+        let session_prompt = build_session_prompt(&prompt, 100, 100);
         assert_eq!(session_prompt.points.unwrap().len(), 17);
         let labels = session_prompt.point_labels.unwrap();
         assert_eq!(labels.len(), 17);
@@ -1329,7 +1332,7 @@ mod tests {
 
     #[test]
     fn video_prompt_registration_preserves_grouped_points() {
-        let prompts = vec![VideoFramePrompt {
+        let prompts = vec![VideoFramePrompt::Points {
             frame_index: 12,
             points: vec![
                 PointPrompt::positive(1.0, 2.0, AnnotationOrigin::Metadata),
@@ -1341,11 +1344,11 @@ mod tests {
 
         register_single_trajectory_prompts(&prompts, |prompt, requested_id| {
             assert_eq!(requested_id, None);
-            assert_eq!(prompt.frame_index, 12);
+            assert_eq!(prompt.frame_index(), 12);
             assert!(std::ptr::eq(prompt, &prompts[0]));
             assert_eq!(
                 prompt
-                    .points
+                    .points()
                     .iter()
                     .map(|point| point.kind)
                     .collect::<Vec<_>>(),
@@ -1370,11 +1373,11 @@ mod tests {
             .contains("No valid annotation frames"));
 
         let prompts = vec![
-            VideoFramePrompt {
+            VideoFramePrompt::Points {
                 frame_index: 0,
                 points: vec![PointPrompt::positive(1.0, 2.0, AnnotationOrigin::Metadata)],
             },
-            VideoFramePrompt {
+            VideoFramePrompt::Points {
                 frame_index: 1,
                 points: vec![PointPrompt::positive(2.0, 3.0, AnnotationOrigin::Metadata)],
             },

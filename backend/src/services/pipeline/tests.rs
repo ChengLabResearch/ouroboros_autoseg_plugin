@@ -58,6 +58,7 @@ fn sample_request(predictor_type: &str) -> ProcessRequest {
         output_file: r#"/host/output/segmented.tif"#.to_string(),
         model_type: "sam3".to_string(),
         predictor_type: predictor_type.to_string(),
+        prompt: Default::default(),
         max_prompt_gap: None,
         input_window: None,
         overlay_annotation_points: false,
@@ -315,19 +316,19 @@ async fn prepared_prompts_feed_both_adapters_and_exact_overlay_without_changing_
             prepared
                 .prompts
                 .iter()
-                .map(|p| p.frame_index)
+                .map(|p| p.frame_index())
                 .collect::<Vec<_>>(),
             expected_frames
         );
         for prompt in prepared.prompts.iter() {
-            assert_eq!(prompt.points.len(), 1);
+            assert_eq!(prompt.points().len(), 1);
             assert!(matches!(
-                prompt.points[0].kind,
+                prompt.points()[0].kind,
                 PointPromptKind::Positive(_)
             ));
-            let session = build_session_prompt(&prompt.points, 64, 64);
+            let session = build_session_prompt(prompt, 64, 64);
             let geometry =
-                build_geometry_prompt(&prompt.points, 64, 64, &candle_core::Device::Cpu).unwrap();
+                build_geometry_prompt(prompt.points(), 64, 64, &candle_core::Device::Cpu).unwrap();
             let labels = vec![1];
             assert_eq!(session.point_labels.unwrap(), labels);
             assert_eq!(
@@ -420,7 +421,7 @@ async fn prepare_fills_video_gaps_after_metadata_or_fallback_and_image_requests_
         assert_eq!(
             prompts
                 .iter()
-                .map(|prompt| prompt.frame_index)
+                .map(|prompt| prompt.frame_index())
                 .collect::<Vec<_>>(),
             expected_frames
         );
@@ -459,9 +460,9 @@ async fn prepare_fills_video_gaps_after_metadata_or_fallback_and_image_requests_
         if expected_added > 0 {
             let middle = prompts
                 .iter()
-                .find(|prompt| prompt.frame_index == 5)
+                .find(|prompt| prompt.frame_index() == 5)
                 .unwrap();
-            assert_eq!((middle.points[0].x, middle.points[0].y), (4.0, 4.0));
+            assert_eq!((middle.points()[0].x, middle.points()[0].y), (4.0, 4.0));
         }
     }
 }
@@ -576,6 +577,7 @@ async fn save_masks_delivers_primary_and_requested_overlay_to_windows_host() {
                 "targetPath": "Segmentation"
             }));
         }
+        files.push(json!({"sourcePath": r"C:\Data Set\output\segmented_prompt.json", "targetPath": "Segmentation"}));
         let requests = fixture.requests();
         assert_eq!(requests.len(), 2);
         assert_eq!(requests[0].0, "copy-to-volume");
@@ -1105,7 +1107,7 @@ async fn repair_delivers_report_overlay_and_optional_stack_after_cleanup_for_bot
                 }
                 let delivery = fixture.requests().pop().unwrap();
                 let files = delivery.1["files"].as_array().unwrap();
-                assert_eq!(files.len(), if keep_unrepaired { 4 } else { 3 });
+                assert_eq!(files.len(), if keep_unrepaired { 5 } else { 4 });
                 assert!(files
                     .iter()
                     .any(|file| file["sourcePath"]
@@ -1116,7 +1118,7 @@ async fn repair_delivers_report_overlay_and_optional_stack_after_cleanup_for_bot
 }
 
 #[tokio::test]
-async fn disabled_repair_preserves_existing_tiff_bytes_and_artifact_set() {
+async fn disabled_repair_preserves_mask_bytes_and_delivers_prompt_metadata() {
     for (cleanup, keep_unrepaired) in [(false, false), (true, false), (false, true), (true, true)] {
         let fixture = VolumeFixture::start(
             Some(r#"{"annotation_points": [[0, 0, 0], [0, 0, 1]]}"#),
@@ -1161,13 +1163,20 @@ async fn disabled_repair_preserves_existing_tiff_bytes_and_artifact_set() {
             std::fs::read(fixture.host_outputs.join("segmented.tif")).unwrap(),
             std::fs::read(expected_path).unwrap()
         );
-        assert_eq!(std::fs::read_dir(&fixture.host_outputs).unwrap().count(), 1);
+        assert_eq!(std::fs::read_dir(&fixture.host_outputs).unwrap().count(), 2);
+        assert_eq!(
+            serde_json::from_slice::<Value>(
+                &std::fs::read(fixture.host_outputs.join("segmented_prompt.json")).unwrap()
+            )
+            .unwrap(),
+            json!({"prompt_mode":"trace", "box_prompt":null})
+        );
         assert_eq!(
             fixture.requests().pop().unwrap().1["files"]
                 .as_array()
                 .unwrap()
                 .len(),
-            1
+            2
         );
     }
 }
@@ -1286,7 +1295,7 @@ async fn window_only_and_centerline_jobs_deliver_each_detection_record_once() {
                 .as_array()
                 .unwrap()
                 .len(),
-            3
+            4
         );
     }
 }
@@ -1394,10 +1403,10 @@ async fn image_loop_windows_before_encoding_and_preserves_raw_masks_and_prepared
     );
     for (index, (frame, points, identity)) in calls.iter().enumerate() {
         assert_eq!((frame.width, frame.height, frame.channels), (96, 96, 1));
-        assert_eq!(points, &prepared.prompts[index].points);
+        assert_eq!(points, prepared.prompts[index].points());
         assert_eq!(
             *identity,
-            prepared.prompts[index].points.as_ptr() as usize,
+            prepared.prompts[index].points().as_ptr() as usize,
             "the canonical prompt slice crosses the adapter unchanged"
         );
         assert_eq!(output.masks[index].pixels, segmenter.output.pixels);
@@ -1406,4 +1415,67 @@ async fn image_loop_windows_before_encoding_and_preserves_raw_masks_and_prepared
             "source frames remain unchanged"
         );
     }
+}
+
+#[tokio::test]
+async fn frame_zero_box_owns_the_only_model_prompt_and_overlay() {
+    use crate::{domain::requests::PromptSelection, inference::video::VideoFramePrompt};
+    let fixture = VolumeFixture::start(Some(r#"{"annotation_points":[[1,0,0],[2,1,1]]}"#), None);
+    let bounds = Arc::new(crate::imaging::input_window::PixelBounds {
+        left: 1,
+        top: 0,
+        right: 4,
+        bottom: 2,
+    });
+    let mut request = sample_request("VideoPredictor");
+    request.prompt = PromptSelection::Box(bounds.clone());
+    request.overlay_annotation_points = true;
+    request.max_prompt_gap = Some(1);
+    let prepared = prepare(&fixture.state, &request).await.unwrap();
+    assert_eq!(prepared.annotation_points.len(), 2);
+    let [VideoFramePrompt::FirstFrameBox(prepared_bounds)] = prepared.prompts.as_ref() else {
+        panic!("expected exactly one frame-zero box")
+    };
+    assert!(Arc::ptr_eq(&bounds, prepared_bounds));
+    let submitted =
+        crate::inference::candle_sam3_helpers::build_session_prompt(&prepared.prompts[0], 4, 2);
+    assert_eq!(submitted.boxes.unwrap(), [(0.625, 0.5, 0.75, 1.0)]);
+    assert_eq!(submitted.box_labels.unwrap(), [1]);
+    assert!(submitted.points.is_none() && submitted.point_labels.is_none());
+    let mut masks = vec![
+        FrameMask {
+            width: 4,
+            height: 2,
+            pixels: vec![0; 8]
+        };
+        2
+    ];
+    let (progress, _receiver) = crate::services::progress::channel();
+    save_masks(
+        &fixture.state,
+        &prepared,
+        &request,
+        &mut masks,
+        None,
+        &progress,
+    )
+    .await
+    .unwrap();
+    let overlay = read_volume_frames(
+        &fixture
+            .host_outputs
+            .join("segmented_annotation_overlay.tif"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(overlay[0].pixels, [0, 127, 127, 127, 0, 127, 127, 127]);
+    assert_eq!(overlay[1].pixels, [0; 8]);
+    let metadata: Value = serde_json::from_slice(
+        &std::fs::read(fixture.host_outputs.join("segmented_prompt.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        metadata,
+        json!({"prompt_mode":"box","box_prompt":{"frame_index":0,"left":1,"top":0,"right":4,"bottom":2}})
+    );
 }

@@ -197,12 +197,12 @@ async fn assert_ouroboros_annotation_contract(path: &Path) {
 
     let samples = annotation_samples_for_video(&points, volume.geometry.frames);
     assert_eq!(samples.len(), 2);
-    assert_eq!(samples[0].frame_index, 0);
-    assert_close(samples[0].points[0].x, 4.5);
-    assert_close(samples[0].points[0].y, 8.25);
-    assert_eq!(samples[1].frame_index, 2);
-    assert_close(samples[1].points[0].x, 6.75);
-    assert_close(samples[1].points[0].y, 9.5);
+    assert_eq!(samples[0].frame_index(), 0);
+    assert_close(samples[0].points()[0].x, 4.5);
+    assert_close(samples[0].points()[0].y, 8.25);
+    assert_eq!(samples[1].frame_index(), 2);
+    assert_close(samples[1].points()[0].x, 6.75);
+    assert_close(samples[1].points()[0].y, 9.5);
 
     let interpolated = interpolated_point_for_frame(&points, 1)
         .expect("annotation module interpolates parsed metadata");

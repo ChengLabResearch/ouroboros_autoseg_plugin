@@ -113,7 +113,14 @@ fn image_and_video_adapters_preserve_mixed_point_labels_and_order() {
         PointPrompt::positive(300.0, 100.0, AnnotationOrigin::Fallback),
     ];
     let image = build_geometry_prompt(&points, 400, 200, &Device::Cpu).unwrap();
-    let video = build_session_prompt(&points, 400, 200);
+    let video = build_session_prompt(
+        &crate::inference::video::VideoFramePrompt::Points {
+            frame_index: 0,
+            points: points.clone(),
+        },
+        400,
+        200,
+    );
     let expected_coords = vec![(0.25, 0.25), (0.5, 0.75), (0.0, 1.0), (0.75, 0.5)];
     assert_eq!(video.points.unwrap(), expected_coords);
     assert_eq!(video.point_labels.unwrap(), vec![1, 0, 1, 1]);
@@ -132,7 +139,14 @@ fn image_and_video_adapters_preserve_mixed_point_labels_and_order() {
 
 #[test]
 fn build_session_prompt_empty_points_preserves_empty_boundary() {
-    let prompt = build_session_prompt(&[], 100, 100);
+    let prompt = build_session_prompt(
+        &crate::inference::video::VideoFramePrompt::Points {
+            frame_index: 0,
+            points: vec![],
+        },
+        100,
+        100,
+    );
     assert!(prompt.is_empty());
     assert!(prompt.points.is_none());
     assert!(prompt.point_labels.is_none());

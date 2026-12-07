@@ -97,6 +97,8 @@ async function pruneBuildOnlyFiles(artifactRoot) {
 		'RUST_SCAFFOLD.md',
 		'about.hbs',
 		'about.toml',
+		'assets/tokenizer.json',
+		'assets/tokenizer.sha256',
 		'app',
 		'compose.dev.yml',
 		'compose.gpu.dev.yml',
@@ -135,6 +137,11 @@ async function frontendThirdPartyNotices() {
 	sections.push({
 		title: 'Poppins web font (OFL-1.1)',
 		text: await readFile(join(root, 'licenses', 'Poppins-OFL.txt'), 'utf8')
+	})
+
+	sections.push({
+		title: 'OpenAI CLIP tokenizer vocabulary (MIT)',
+		text: await readFile(join(root, 'backend', 'licenses', 'LICENSE-CLIP'), 'utf8')
 	})
 
 	const header = [

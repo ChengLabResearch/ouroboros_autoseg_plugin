@@ -88,14 +88,26 @@ pub async fn write_annotation_overlay_stack(
                 0.0,
                 0.0,
                 if intensity == 96 { 95 } else { 96 },
-                OverlayMarker::InputWindow(report.frames[frame_index].bounds),
+                OverlayMarker::Rectangle(report.frames[frame_index].bounds),
             );
         }
         if prompts
             .peek()
-            .is_some_and(|prompt| prompt.frame_index == frame_index)
+            .is_some_and(|prompt| prompt.frame_index() == frame_index)
         {
-            for point in &prompts.next().expect("matching prepared prompt").points {
+            let prompt = prompts.next().expect("matching prepared prompt");
+            if let VideoFramePrompt::FirstFrameBox(bounds) = prompt {
+                draw_overlay_marker(
+                    &mut mask.pixels,
+                    mask.width,
+                    mask.height,
+                    0.0,
+                    0.0,
+                    intensity,
+                    OverlayMarker::Rectangle(**bounds),
+                );
+            }
+            for point in prompt.points() {
                 let marker_intensity = if point.kind == PointPromptKind::Negative {
                     if intensity == 64 {
                         63

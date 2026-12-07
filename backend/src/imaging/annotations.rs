@@ -76,7 +76,7 @@ pub fn annotation_samples_for_video(
 
     grouped
         .into_iter()
-        .map(|(frame_index, points)| VideoFramePrompt {
+        .map(|(frame_index, points)| VideoFramePrompt::Points {
             frame_index,
             points,
         })
@@ -189,9 +189,11 @@ pub fn annotation_samples_for_image(
 ) -> Vec<VideoFramePrompt> {
     (0..frame_count)
         .filter_map(|frame_index| {
-            interpolated_point_for_frame(points, frame_index).map(|point| VideoFramePrompt {
-                frame_index,
-                points: vec![point],
+            interpolated_point_for_frame(points, frame_index).map(|point| {
+                VideoFramePrompt::Points {
+                    frame_index,
+                    points: vec![point],
+                }
             })
         })
         .collect()

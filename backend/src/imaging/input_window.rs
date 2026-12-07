@@ -17,7 +17,7 @@ use super::{
 pub type SharedInputWindow = Arc<Mutex<InputWindowController>>;
 
 /// Native pixel bounds; right and bottom are exclusive. No coordinate rescaling.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct PixelBounds {
     pub left: usize,
     pub top: usize,
@@ -198,7 +198,7 @@ impl InputWindowController {
                 .is_some_and(|f| !f.record.reasons.is_empty());
             let prompted = self
                 .prompts
-                .binary_search_by_key(&frame_index, |p| p.frame_index)
+                .binary_search_by_key(&frame_index, |p| p.frame_index())
                 .is_ok();
             let reset = if frame_index == 0 {
                 Some(WindowReset::Initial)

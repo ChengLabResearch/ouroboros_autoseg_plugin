@@ -72,6 +72,7 @@ RUN cargo about generate --locked --fail about.hbs -o THIRD_PARTY_LICENSES.txt
 
 # The real build script derives engine provenance from Cargo.lock. Touch all
 # replaced targets so restored Cargo artifacts cannot hide source changes.
+ENV BUNDLED_SAM3_TOKENIZER=/usr/share/ouroboros-autoseg/tokenizer.json
 COPY build.rs ./
 COPY src/ src/
 RUN touch build.rs src/lib.rs src/main.rs \
@@ -163,6 +164,7 @@ COPY about.toml about.hbs ./
 RUN cargo about generate --locked --fail --features "${CANDLE_FEATURES}" \
     about.hbs -o THIRD_PARTY_LICENSES.txt
 
+ENV BUNDLED_SAM3_TOKENIZER=/usr/share/ouroboros-autoseg/tokenizer.json
 COPY build.rs ./
 COPY src/ src/
 RUN touch build.rs src/lib.rs src/main.rs \
@@ -183,10 +185,12 @@ RUN apt-get update && apt-get install -y \
 COPY --from=builder \
     /build/plugin/backend/target/release/ouroboros-autoseg-plugin-backend \
     /usr/local/bin/ouroboros-autoseg-plugin-backend
-COPY licenses/LICENSE licenses/LICENSE-SAM /usr/share/licenses/ouroboros-autoseg-plugin-backend/
+COPY licenses/LICENSE licenses/LICENSE-SAM licenses/LICENSE-CLIP /usr/share/licenses/ouroboros-autoseg-plugin-backend/
 COPY --from=test \
     /build/plugin/backend/THIRD_PARTY_LICENSES.txt \
     /usr/share/licenses/ouroboros-autoseg-plugin-backend/
+
+COPY assets/tokenizer.json /usr/share/ouroboros-autoseg/tokenizer.json
 
 EXPOSE 8686
 
@@ -226,6 +230,8 @@ RUN set -eu; \
     printf '%s\n' "${linkage}"; \
     printf '%s\n' "${linkage}" | grep -Eq 'libcudnn[.]so([.][0-9]+)* => /'; \
     ! printf '%s\n' "${linkage}" | grep -Eq 'libcudnn[.]so([.][0-9]+)* => not found'
+
+COPY assets/tokenizer.json /usr/share/ouroboros-autoseg/tokenizer.json
 
 EXPOSE 8686
 
