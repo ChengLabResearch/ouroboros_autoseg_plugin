@@ -1,0 +1,11 @@
+.editor { margin: .5rem 0 1rem; }
+.frame { position: relative; width: min(100%, 28rem); margin: auto; cursor: crosshair; touch-action: none; user-select: none; }
+.frame img { display: block; width: 100%; height: auto; }
+.box { position: absolute; box-sizing: border-box; outline: 2px solid #ffcf50; outline-offset: -2px; background: rgba(255,207,80,.08); cursor: move; }
+.handle { position: absolute; width: 14px; height: 14px; transform: translate(-50%, -50%); }
+.handle::after { content: ''; position: absolute; inset: 3px; background: #ffcf50; border: 1px solid #222; }
+.handle[data-action="nw"] { top: 0; left: 0; cursor: nwse-resize; }
+.handle[data-action="ne"] { top: 0; left: 100%; cursor: nesw-resize; }
+.handle[data-action="sw"] { top: 100%; left: 0; cursor: nesw-resize; }
+.handle[data-action="se"] { top: 100%; left: 100%; cursor: nwse-resize; }
+.coordinates { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin: .5rem 0; font-variant-numeric: tabular-nums; }

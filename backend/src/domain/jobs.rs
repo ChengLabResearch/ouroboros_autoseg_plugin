@@ -37,6 +37,8 @@ pub struct JobStep {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JobRecord {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settings: Option<std::sync::Arc<super::requests::ProcessRequest>>,
     pub status: String,
     pub steps: Vec<JobStep>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -48,9 +50,10 @@ pub struct JobRecord {
 }
 
 impl JobRecord {
-    pub fn new_running() -> Self {
+    pub fn new_running(settings: Option<std::sync::Arc<super::requests::ProcessRequest>>) -> Self {
         let now = unix_timestamp();
         Self {
+            settings,
             status: "running".to_string(),
             steps: JobPhase::ALL
                 .into_iter()
@@ -101,7 +104,7 @@ mod tests {
 
     #[test]
     fn phase_progress_is_monotonic_and_completes_prior_phases() {
-        let mut job = JobRecord::new_running();
+        let mut job = JobRecord::new_running(None);
         job.update_phase(JobPhase::Transferring, 72);
         job.update_phase(JobPhase::Transferring, 40);
         assert_eq!(job.steps[0].progress, 72);
@@ -114,13 +117,13 @@ mod tests {
 
     #[test]
     fn completion_and_failure_have_coherent_terminal_state() {
-        let mut completed = JobRecord::new_running();
+        let mut completed = JobRecord::new_running(None);
         completed.update_phase(JobPhase::Saving, 25);
         completed.complete();
         assert!(completed.steps.iter().all(|step| step.progress == 100));
         assert_eq!(completed.active_phase, None);
 
-        let mut failed = JobRecord::new_running();
+        let mut failed = JobRecord::new_running(None);
         failed.update_phase(JobPhase::Inference, 37);
         failed.fail("Inference: device unavailable");
         assert_eq!(failed.status, "error");

@@ -296,6 +296,20 @@ fn inspect_volume_sync(path: &Path) -> Result<VolumeInput, AppError> {
     }
 }
 
+pub(crate) fn read_first_volume_frame(path: &Path) -> Result<ImageFrame, AppError> {
+    let first_file;
+    let path = if path.is_dir() {
+        first_file = sorted_tiff_paths(path)?.into_iter().next().ok_or_else(|| {
+            AppError::bad_request("Input directory does not contain any TIFF files")
+        })?;
+        first_file.as_path()
+    } else {
+        path
+    };
+    let parsed = parse_tiff_bytes(fs::read(path)?, true)?;
+    decode_page_pixels(&parsed, &parsed.pages[0])
+}
+
 fn read_volume_frames_sync(path: &Path) -> Result<Vec<ImageFrame>, AppError> {
     if path.is_dir() {
         let mut frames = Vec::new();
@@ -417,10 +431,10 @@ fn annotation_metadata_error(message: impl Into<String>) -> AppError {
 }
 
 fn read_tiff_file(path: &Path) -> Result<ParsedTiff, AppError> {
-    parse_tiff_bytes(fs::read(path)?)
+    parse_tiff_bytes(fs::read(path)?, false)
 }
 
-fn parse_tiff_bytes(bytes: Vec<u8>) -> Result<ParsedTiff, AppError> {
+fn parse_tiff_bytes(bytes: Vec<u8>, first_only: bool) -> Result<ParsedTiff, AppError> {
     if bytes.len() < 8 {
         return Err(invalid_tiff("file is too small to be a TIFF"));
     }
@@ -443,6 +457,9 @@ fn parse_tiff_bytes(bytes: Vec<u8>) -> Result<ParsedTiff, AppError> {
         }
         let (page, following_ifd_offset) = parse_ifd(&bytes, next_ifd_offset, endian)?;
         pages.push(page);
+        if first_only {
+            break;
+        }
         next_ifd_offset = following_ifd_offset;
     }
 

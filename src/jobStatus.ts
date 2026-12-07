@@ -2,6 +2,7 @@ import type { PresentationStatus } from './statusPresentation';
 
 export type ProgressItem = { name: string; progress: number; };
 export type JobStatusRecord = {
+    settings?: import('./processSettings').ProcessSettings;
     status: string;
     steps: ProgressItem[];
     active_phase?: string;

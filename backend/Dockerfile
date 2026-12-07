@@ -81,6 +81,7 @@ RUN touch build.rs src/lib.rs src/main.rs \
 # ── CPU tests gate its candidate; main/release promotion requires both jobs ──
 FROM builder AS test
 
+COPY assets/tokenizer.json /usr/share/ouroboros-autoseg/tokenizer.json
 COPY tests/ tests/
 RUN cargo test --release --locked
 

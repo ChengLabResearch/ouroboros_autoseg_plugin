@@ -196,7 +196,7 @@ fn fixture_copy(state: VolumeFixtureState, operation: &str, body: Value) -> (Sta
         let volume_path = state.plugin_root.join(target).join(basename);
         let (source, destination) = if operation == "copy-to-volume" {
             assert_eq!(host_path, r"C:\data\input-stack.tif");
-            assert_eq!(target, "");
+            assert!(target.is_empty() || target.starts_with("box-preview-"));
             (state.host_input.clone(), volume_path)
         } else {
             assert_eq!(target, "Segmentation");
@@ -1478,4 +1478,40 @@ async fn frame_zero_box_owns_the_only_model_prompt_and_overlay() {
         metadata,
         json!({"prompt_mode":"box","box_prompt":{"frame_index":0,"left":1,"top":0,"right":4,"bottom":2}})
     );
+}
+
+#[tokio::test]
+async fn box_preview_returns_the_staged_video_frame_from_private_scratch() {
+    use crate::api::preview::{box_preview, PreviewRequest};
+    use axum::{body::HttpBody, response::IntoResponse};
+    let fixture = VolumeFixture::start(None, None);
+    let preview = box_preview(
+        State(fixture.state.clone()),
+        Json(PreviewRequest {
+            file_path: sample_request("VideoPredictor").file_path,
+        }),
+    )
+    .await
+    .unwrap()
+    .into_response();
+    assert_eq!(preview.headers()["content-type"], "image/jpeg");
+    let mut bytes = Vec::new();
+    let mut body = preview.into_body();
+    while let Some(chunk) = body.data().await {
+        bytes.extend_from_slice(&chunk.unwrap());
+    }
+    let input = prepare(&fixture.state, &sample_request("VideoPredictor"))
+        .await
+        .unwrap();
+    crate::imaging::preprocess::stage_input_frames(&input.staged_frames)
+        .await
+        .unwrap();
+    assert_eq!(
+        bytes,
+        std::fs::read(input.staged_frames[0].target.with_extension("jpg")).unwrap()
+    );
+    let transfers = fixture.requests();
+    let scratch = transfers[0].1["files"][0]["targetPath"].as_str().unwrap();
+    assert!(scratch.starts_with("box-preview-"));
+    assert!(!fixture.state.config().plugin_root().join(scratch).exists());
 }

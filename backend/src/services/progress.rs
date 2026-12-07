@@ -96,7 +96,7 @@ mod tests {
     #[tokio::test]
     async fn counts_unique_frames_and_ignores_bursts_and_regressions() {
         let state = state();
-        state.create_job("job".into()).await;
+        state.create_job("job".into(), None).await;
         let (sender, receiver) = channel();
         let task = tokio::spawn(consume(state.clone(), "job".into(), receiver));
         report_phase(&sender, JobPhase::Inference);

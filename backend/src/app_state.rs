@@ -93,8 +93,12 @@ impl AppState {
         handle
     }
 
-    pub async fn create_job(&self, job_id: String) -> JobRecord {
-        let record = JobRecord::new_running();
+    pub async fn create_job(
+        &self,
+        job_id: String,
+        settings: Option<Arc<crate::domain::requests::ProcessRequest>>,
+    ) -> JobRecord {
+        let record = JobRecord::new_running(settings);
         self.jobs.write().await.insert(job_id, record.clone());
         record
     }

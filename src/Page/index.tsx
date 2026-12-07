@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
 import styles from '../assets/styles.module.css';
 import OptionsPanel from '../components/OptionsPanel';
-import type { SubmitPayload } from '../components/OptionsPanel';
+import { lastSettings, rememberSettings } from '../processSettings';
+import type { ProcessSettings } from '../processSettings';
 import ProgressPanel, { BackendStatus, ErrorEntry, VolumeServerState } from '../components/ProgressPanel';
 import ModelsPanel from '../components/ModelsPanel';
 import { BACKEND_URL } from '../config';
@@ -14,6 +15,7 @@ const VOLUME_SERVER_URL = 'http://localhost:3001';
 
 export default function SAM3Page() {
     const [jobObservation, setJobObservation] = useState<JobObservation>(null);
+    const [form, setForm] = useState(() => ({ key: '', settings: lastSettings() }));
     const [run, setRun] = useState(false);
     const [jobId, setJobId] = useState<string | null>(null);
     const [connected, setConnected] = useState(false);
@@ -140,7 +142,7 @@ export default function SAM3Page() {
         };
     }, []);
 
-    const handleRun = async (opts: SubmitPayload) => {
+    const handleRun = async (settings: ProcessSettings) => {
         setRun(true);
         setJobObservation(null);
         clearStoredJobId();
@@ -148,18 +150,7 @@ export default function SAM3Page() {
             const res = await fetch(`${BACKEND_URL}/process-stack`, {
                 method:'POST', 
                 headers:{'Content-Type':'application/json'}, 
-                body:JSON.stringify({
-                    file_path: opts.filePath, 
-                    output_file: opts.outputFile,
-                    model_type: opts.modelType,
-                    predictor_type: opts.predictor_type,
-                    overlay_annotation_points: opts.overlayAnnotationPoints,
-                    keep_centerline_component: opts.keepCenterlineComponent,
-                    max_prompt_gap: opts.maxPromptGap,
-                    input_window: opts.inputWindow,
-                    repair_inconsistent_frames: opts.repairInconsistentFrames,
-                    keep_unrepaired: opts.keepUnrepaired
-                })
+                body: JSON.stringify(settings)
             });
             if (!res.ok) {
                 const detail = await res.text().catch(() => '');
@@ -171,6 +162,7 @@ export default function SAM3Page() {
             if (data.job_id) {
                 setJobId(data.job_id);
                 setStoredJobId(data.job_id);
+                rememberSettings(settings);
             } else {
                 addError('Backend accepted the request but did not return a job id.');
                 setRun(false);
@@ -193,6 +185,10 @@ export default function SAM3Page() {
             if (!restored) {
                 if (storedJobId) clearStoredJobId();
                 return;
+            }
+            if (restored.record.settings) {
+                setForm({ key: restored.jobId, settings: restored.record.settings });
+                rememberSettings(restored.record.settings);
             }
             setJobObservation({ kind: 'status', record: restored.record });
             setJobId(restored.jobId);
@@ -273,7 +269,7 @@ export default function SAM3Page() {
 			</div>
             <div className={styles.rightSidebar}>
                 <div className={styles.optionsArea}>
-                    <OptionsPanel
+                    <OptionsPanel key={form.key} initial={form.settings}
                         onSubmit={handleRun}
                         isRunning={run}
                     />
