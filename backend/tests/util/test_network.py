@@ -64,11 +64,39 @@ class NetworkTests(unittest.TestCase):
             args, _kwargs = mocked.await_args
             self.assertEqual(args[0], "copy-to-volume")
 
+            expected_body = args[1]
+            asyncio.run(app_network.copy_first_frame_to_volume(expected_body["files"]))
+            mocked.assert_awaited_with("copy-first-frame-to-volume", expected_body)
+
         with patch("backend.app.util.network.request_volume_server", new=AsyncMock(return_value=(True, ""))) as mocked:
             result = asyncio.run(app_network.copy_to_host([{"sourcePath": "a", "targetPath": "b"}]))
             self.assertEqual(result, (True, ""))
             args, _kwargs = mocked.await_args
             self.assertEqual(args[0], "copy-to-host")
+
+    def test_diagnostic_host_transfers_a_single_page_from_a_stack(self):
+        import numpy as np
+        import tifffile
+        from backend.scripts.smoke_volume_server import SmokeTransfers
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "original.tif"
+            frames = np.arange(3 * 32 * 16, dtype=np.uint16).reshape(3, 32, 16)
+            tifffile.imwrite(source, frames, photometric="minisblack", rowsperstrip=4)
+            transfers = SmokeTransfers(source, [], "fixture-volume", "fixture-image", Path(tmp) / "events")
+
+            def inspect(operation, selected, target):
+                self.assertEqual(operation, "copy-first-frame-to-volume")
+                self.assertEqual((selected.name, target), (source.name, "box-preview-test"))
+                self.assertLess(selected.stat().st_size, source.stat().st_size)
+                with tifffile.TiffFile(selected) as tif:
+                    self.assertEqual(len(tif.pages), 1)
+                    np.testing.assert_array_equal(tif.pages[0].asarray(), frames[0])
+
+            with patch.object(transfers, "docker_copy", side_effect=inspect) as copy:
+                transfers.copy("copy-first-frame-to-volume", source, "box-preview-test")
+                copy.assert_called_once()
+            self.assertFalse(copy.call_args.args[1].exists())
 
     def test_download_file_success_and_failure(self):
         with tempfile.TemporaryDirectory() as tmpdir:

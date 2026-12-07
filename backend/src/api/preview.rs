@@ -7,7 +7,7 @@ use crate::{
     domain::paths::parse_mixed_path,
     error::AppError,
     imaging::{preprocess::encode_video_jpeg, tiff_io::read_first_volume_frame},
-    services::volume::{copy_to_volume, VolumeFileMapping},
+    services::volume::{copy_first_frame_to_volume, VolumeFileMapping},
 };
 
 #[derive(Deserialize)]
@@ -35,7 +35,7 @@ pub async fn box_preview(
             .prefix("box-preview-")
             .tempdir_in(root)?;
         let folder = scratch.path().file_name().unwrap().to_str().unwrap();
-        copy_to_volume(
+        copy_first_frame_to_volume(
             state.http_client(),
             state.config(),
             &[VolumeFileMapping::new(input.raw, folder)],

@@ -60,6 +60,14 @@ pub async fn copy_to_volume(
     perform_operation(client, config, "copy-to-volume", files).await
 }
 
+pub async fn copy_first_frame_to_volume(
+    client: &reqwest::Client,
+    config: &AppConfig,
+    files: &[VolumeFileMapping],
+) -> Result<VolumeOperationOk, AppError> {
+    perform_operation(client, config, "copy-first-frame-to-volume", files).await
+}
+
 pub async fn copy_to_host(
     client: &reqwest::Client,
     config: &AppConfig,
