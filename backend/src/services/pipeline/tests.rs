@@ -128,6 +128,12 @@ impl VolumeFixture {
                 }),
             )
             .route(
+                "/copy-first-frame-to-volume",
+                post(|State(state), Json(body)| async move {
+                    fixture_copy(state, "copy-first-frame-to-volume", body)
+                }),
+            )
+            .route(
                 "/copy-to-host",
                 post(|State(state), Json(body)| async move {
                     fixture_copy(state, "copy-to-host", body)
@@ -194,9 +200,30 @@ fn fixture_copy(state: VolumeFixtureState, operation: &str, body: Value) -> (Sta
         // borrowing the Rust implementation under test.
         let basename = host_path.rsplit(['\\', '/']).next().expect("basename");
         let volume_path = state.plugin_root.join(target).join(basename);
+        if operation == "copy-first-frame-to-volume" {
+            assert_eq!(host_path, r"C:\data\input-stack.tif");
+            assert!(target.starts_with("box-preview-"));
+            let frame = crate::imaging::tiff_io::read_first_volume_frame(&state.host_input)
+                .expect("fixture input page");
+            write_tiff_pages(
+                &volume_path,
+                &[WritableTiffPage {
+                    width: frame.width,
+                    height: frame.height,
+                    channels: frame.channels,
+                    pixels: frame.pixels,
+                    description: None,
+                }],
+            )
+            .expect("fixture first-page delivery");
+            assert!(
+                volume_path.metadata().unwrap().len() < state.host_input.metadata().unwrap().len()
+            );
+            continue;
+        }
         let (source, destination) = if operation == "copy-to-volume" {
             assert_eq!(host_path, r"C:\data\input-stack.tif");
-            assert!(target.is_empty() || target.starts_with("box-preview-"));
+            assert!(target.is_empty());
             (state.host_input.clone(), volume_path)
         } else {
             assert_eq!(target, "Segmentation");
@@ -1511,7 +1538,31 @@ async fn box_preview_returns_the_staged_video_frame_from_private_scratch() {
         std::fs::read(input.staged_frames[0].target.with_extension("jpg")).unwrap()
     );
     let transfers = fixture.requests();
+    assert_eq!(transfers[0].0, "copy-first-frame-to-volume");
+    assert_eq!(transfers[1].0, "copy-to-volume");
     let scratch = transfers[0].1["files"][0]["targetPath"].as_str().unwrap();
     assert!(scratch.starts_with("box-preview-"));
     assert!(!fixture.state.config().plugin_root().join(scratch).exists());
+}
+
+#[tokio::test]
+async fn failed_first_frame_transfer_releases_scratch_without_copying_the_whole_input() {
+    use crate::api::preview::{box_preview, PreviewRequest};
+    let fixture = VolumeFixture::start(None, Some("copy-first-frame-to-volume"));
+    let error = box_preview(
+        State(fixture.state.clone()),
+        Json(PreviewRequest {
+            file_path: sample_request("VideoPredictor").file_path,
+        }),
+    )
+    .await
+    .err()
+    .expect("transfer failed");
+    assert!(error
+        .to_string()
+        .contains("fixture copy-first-frame-to-volume failed"));
+    let transfers = fixture.requests();
+    assert_eq!(transfers.len(), 1);
+    let folder = transfers[0].1["files"][0]["targetPath"].as_str().unwrap();
+    assert!(!fixture.state.config().plugin_root().join(folder).exists());
 }

@@ -331,7 +331,7 @@ volume_server_args=(
 if [[ "${OVERLAY_ANNOTATION_POINTS,,}" == "true" ]]; then
   volume_server_args+=(--output "${VALIDATION_DIR}/${OUTPUT_OVERLAY_NAME}")
 fi
-python3 "${SCRIPT_DIR}/smoke_volume_server.py" "${volume_server_args[@]}" \
+"${TIFF_VALIDATOR_PYTHON}" "${SCRIPT_DIR}/smoke_volume_server.py" "${volume_server_args[@]}" \
   >"${ARTIFACT_DIR}/volume-server.log" 2>&1 &
 VOLUME_SERVER_PID=$!
 for _ in $(seq 1 50); do

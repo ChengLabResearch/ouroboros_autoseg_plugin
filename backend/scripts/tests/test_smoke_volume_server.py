@@ -93,6 +93,26 @@ class SmokeVolumeServerTests(unittest.TestCase):
         self.assertEqual([record["operation"] for record in records], ["copy-to-volume", "copy-to-host"])
         self.assertEqual(records[1]["files"][1]["sourcePath"], str(self.overlay))
 
+    def test_preview_copies_only_first_tiff_to_private_folder(self):
+        self.input.unlink()
+        self.input.mkdir()
+        for name in ("2.tif", "10.TIFF", "00.txt"):
+            (self.input / name).write_bytes(name.encode())
+
+        def inspect(operation, staged, target):
+            self.assertEqual(operation, "copy-first-frame-to-volume")
+            self.assertEqual(staged.name, self.input.name)
+            self.assertEqual(target, "box-preview-test")
+            self.assertEqual([p.name for p in staged.iterdir()], ["10.TIFF"])
+            self.assertEqual((staged / "10.TIFF").read_bytes(), b"10.TIFF")
+
+        with patch.object(self.transfers, "docker_copy", side_effect=inspect) as copy:
+            self.assertEqual(self.post("copy-first-frame-to-volume", [self.input], "box-preview-test")[0], 200)
+            copy.assert_called_once()
+            self.assertFalse(copy.call_args.args[1].exists())
+            self.assertEqual(self.post("copy-first-frame-to-volume", [self.input], "Segmentation")[0], 400)
+            copy.assert_called_once()
+
     def test_rejects_unrelated_paths_and_volumes_before_any_copy(self):
         with patch.object(self.transfers, "copy") as copy:
             self.assertEqual(self.post("copy-to-volume", [self.input], "", volumeName="other")[0], 400)

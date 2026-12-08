@@ -76,7 +76,16 @@ async def copy_to_volume(files):
     tuple
         (success: bool, message: str) - Result of the copy operation
     """
-    return await request_volume_server("copy-to-volume", {
+    return await _copy_input("copy-to-volume", files)
+
+
+async def copy_first_frame_to_volume(files):
+    """Copy the first TIFF frame to the plugin volume."""
+    return await _copy_input("copy-first-frame-to-volume", files)
+
+
+async def _copy_input(operation, files):
+    return await request_volume_server(operation, {
         "volumeName": "ouroboros-volume",
         "pluginFolderName": config.PLUGIN_NAME,
         "files": files,

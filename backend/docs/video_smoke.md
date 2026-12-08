@@ -39,12 +39,14 @@ input/output paths to `VideoPredictor`, polls the job, and validates the mask
 stack returned to the host through the backend's volume-transfer requests.
 
 The standalone harness starts `smoke_volume_server.py`, a diagnostic fixture
-implementing the production `/copy-to-volume` and `/copy-to-host` protocol. It
+implementing the production `/copy-to-volume`, `/copy-first-frame-to-volume`
+and `/copy-to-host` operations. It
 accepts only this run's input and output paths and plugin folder. Its Docker
 adapter maps the backend's logical `ouroboros-volume` to the harness's physical
 `VOLUME_NAME`, so isolated benchmark volumes still work without production
 configuration changes. The fixture uses the already selected backend image
-and host Python standard library, listens on an ephemeral port reachable from
+and the configured TIFF validator Python. Only stack previews import tifffile.
+The fixture listens on an ephemeral port reachable from
 the backend through `host.docker.internal`, and stops when the harness exits.
 
 Inputs are absent from the volume before submission; host output validation
