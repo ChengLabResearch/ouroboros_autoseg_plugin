@@ -1,48 +1,46 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import styles from '../assets/styles.module.css';
 
-export type SubmitPayload = {
-    filePath: string;
-    outputFile: string;
-    modelType: string;
-    predictor_type: string;
-    overlayAnnotationPoints: boolean;
-    keepCenterlineComponent: boolean;
-    maxPromptGap: number | null;
-    repairInconsistentFrames: boolean;
-    keepUnrepaired: boolean;
-    inputWindow: {
-        margin: number;
-        max_growth: number;
-        window_size: number | null;
-    } | null;
-};
+import BoxEditor from './BoxEditor';
+import type { Size } from './boxGeometry';
+import type { PixelBox, ProcessSettings } from '../processSettings';
 
 type Props = {
-    onSubmit: (d: SubmitPayload) => void;
+    onSubmit: (settings: ProcessSettings) => void;
     isRunning: boolean;
+    initial?: ProcessSettings;
 };
 
-export default function OptionsPanel({ onSubmit, isRunning }: Props) {
-    const [fp, setFp] = useState('');
-    const [outFp, setOutFp] = useState('');
-    const [model, setModel] = useState('sam3');
-    const [predictor, setPredictor] = useState('ImagePredictor');
-    const [overlayAnnotationPoints, setOverlayAnnotationPoints] = useState(false);
-    const [keepCenterlineComponent, setKeepCenterlineComponent] = useState(false);
-    const [maxPromptGap, setMaxPromptGap] = useState('');
+export default function OptionsPanel({ onSubmit, isRunning, initial }: Props) {
+    const [fp, setFp] = useState(initial?.file_path ?? '');
+    const [outFp, setOutFp] = useState(initial?.output_file ?? '');
+    const [model, setModel] = useState(initial?.model_type ?? 'sam3');
+    const [predictor, setPredictor] = useState(initial?.predictor_type ?? 'ImagePredictor');
+    const [mode, setMode] = useState<'trace' | 'box'>(initial?.prompt_mode ?? 'trace');
+    const [box, setBox] = useState<PixelBox | null>(initial?.box_prompt ?? null);
+    const [previewSize, setPreviewSize] = useState<Size | null>(null);
+    const [overlayAnnotationPoints, setOverlayAnnotationPoints] = useState(initial?.overlay_annotation_points ?? false);
+    const [keepCenterlineComponent, setKeepCenterlineComponent] = useState(initial?.keep_centerline_component ?? false);
+    const [maxPromptGap, setMaxPromptGap] = useState(String(initial?.max_prompt_gap ?? ''));
     const [promptGapBadInput, setPromptGapBadInput] = useState(false);
-    const [repairFramesEnabled, setRepairFramesEnabled] = useState(false);
-    const [keepUnrepaired, setKeepUnrepaired] = useState(false);
-    const [inputWindowEnabled, setInputWindowEnabled] = useState(false);
-    const [windowMargin, setWindowMargin] = useState('8');
-    const [windowGrowth, setWindowGrowth] = useState('5');
-    const [windowSize, setWindowSize] = useState('');
+    const [repairFramesEnabled, setRepairFramesEnabled] = useState(initial?.repair_inconsistent_frames ?? false);
+    const [keepUnrepaired, setKeepUnrepaired] = useState(initial?.keep_unrepaired ?? false);
+    const [inputWindowEnabled, setInputWindowEnabled] = useState(Boolean(initial?.input_window));
+    const [windowMargin, setWindowMargin] = useState(String(initial?.input_window?.margin ?? 8));
+    const [windowGrowth, setWindowGrowth] = useState(String(initial?.input_window?.max_growth ?? 5));
+    const [windowSize, setWindowSize] = useState(String(initial?.input_window?.window_size ?? ''));
     const [windowMarginBadInput, setWindowMarginBadInput] = useState(false);
     const [windowGrowthBadInput, setWindowGrowthBadInput] = useState(false);
     const [windowSizeBadInput, setWindowSizeBadInput] = useState(false);
     const inputFileRef = useRef<HTMLInputElement | null>(null);
     const outputFileRef = useRef<HTMLInputElement | null>(null);
+
+    const selectInput = useCallback((path: string) => {
+        if (path === fp) return;
+        setFp(path);
+        setBox(null);
+        setPreviewSize(null);
+    }, [fp]);
 
     const normalizeFileUri = (uri: string): string => {
         let cleaned = uri.trim();
@@ -276,7 +274,7 @@ export default function OptionsPanel({ onSubmit, isRunning }: Props) {
 
             const data = await extractPathFromDataTransfer(dt);
             if (data) {
-                if (onInput) setFp(data);
+                if (onInput) selectInput(data);
                 if (onOutput) setOutFp(data);
             }
         };
@@ -287,9 +285,12 @@ export default function OptionsPanel({ onSubmit, isRunning }: Props) {
             document.removeEventListener('dragover', handleNativeDragOverCapture, true);
             document.removeEventListener('drop', handleNativeDropCapture, true);
         };
-    }, []);
+    }, [selectInput]);
 
     const videoPredictor = predictor === 'VideoPredictor';
+    const boxMode = mode === 'box' && videoPredictor;
+    const validBox = box && previewSize && box.left >= 0 && box.top >= 0 && box.right <= previewSize.width &&
+        box.bottom <= previewSize.height && box.left < box.right && box.top < box.bottom;
     const gapValue = Number(maxPromptGap);
     const validPromptGap = !promptGapBadInput && (maxPromptGap === '' ||
         (Number.isSafeInteger(gapValue) && gapValue > 0));
@@ -303,7 +304,7 @@ export default function OptionsPanel({ onSubmit, isRunning }: Props) {
     const validWindowSize = !windowSizeBadInput && (windowSize === '' ||
         (Number.isSafeInteger(sizeValue) && sizeValue > 0));
     const validInputWindow = validWindowMargin && validWindowGrowth && validWindowSize;
-    const canRun = !isRunning && fp && outFp && (!videoPredictor || validPromptGap) &&
+    const canRun = !isRunning && fp && outFp && (boxMode ? validBox : !videoPredictor || validPromptGap) &&
         (!inputWindowEnabled || validInputWindow);
 
     return (
@@ -316,20 +317,21 @@ export default function OptionsPanel({ onSubmit, isRunning }: Props) {
                     <button 
                         className={styles.playBtn} 
                         onClick={() => onSubmit({
-                            filePath: fp,
-                            outputFile: outFp,
-                            modelType: model,
+                            file_path: fp,
+                            output_file: outFp,
+                            model_type: model,
                             predictor_type: predictor,
-                            overlayAnnotationPoints,
-                            keepCenterlineComponent,
-                            maxPromptGap: videoPredictor && maxPromptGap !== '' ? gapValue : null,
-                            repairInconsistentFrames: repairFramesEnabled,
-                            keepUnrepaired,
-                            inputWindow: inputWindowEnabled ? {
+                            overlay_annotation_points: overlayAnnotationPoints,
+                            keep_centerline_component: keepCenterlineComponent,
+                            max_prompt_gap: videoPredictor && !boxMode && maxPromptGap !== '' ? gapValue : null,
+                            input_window: inputWindowEnabled ? {
                                 margin: marginValue,
                                 max_growth: growthValue,
                                 window_size: windowSize === '' ? null : sizeValue,
                             } : null,
+                            repair_inconsistent_frames: repairFramesEnabled,
+                            keep_unrepaired: keepUnrepaired,
+                            ...(boxMode && box ? { prompt_mode: 'box', box_prompt: { ...box, frame_index: 0 } } as const : { prompt_mode: undefined }),
                         })} 
                         disabled={!canRun}
                         title="Run Segmentation"
@@ -348,10 +350,10 @@ export default function OptionsPanel({ onSubmit, isRunning }: Props) {
                                 ref={inputFileRef}
                                 className={styles.input} 
                                 value={fp} 
-                                onChange={e => setFp(e.target.value)} 
+                                onChange={e => selectInput(e.target.value)}
                                 placeholder="Drag file here..." 
-                                onDropCapture={(e) => handleDrop(e, setFp)}
-                                onDrop={(e) => handleDrop(e, setFp)} 
+                                onDropCapture={(e) => handleDrop(e, selectInput)}
+                                onDrop={(e) => handleDrop(e, selectInput)}
                                 onDragOver={handleDragOver} 
                             />
                         </div>
@@ -376,7 +378,7 @@ export default function OptionsPanel({ onSubmit, isRunning }: Props) {
                     <div className={styles.row}>
                         <span className={styles.label}>Predictor</span>
                         <div className={styles.inputContainer}>
-                            <select className={styles.select} value={predictor} onChange={e => setPredictor(e.target.value)}>
+                            <select className={styles.select} value={predictor} onChange={e => { setPredictor(e.target.value); setMode('trace'); setPreviewSize(null); }}>
                                 <option value="ImagePredictor">Image Predictor</option>
                                 <option value="VideoPredictor">Video Predictor</option>
                             </select>
@@ -393,7 +395,19 @@ export default function OptionsPanel({ onSubmit, isRunning }: Props) {
                         </div>
                     </div>
 
-                    {videoPredictor && <>
+                    <div className={styles.row}>
+                        <label htmlFor="prompt-mode" className={styles.label}>Prompt mode</label>
+                        <div className={styles.inputContainer}>
+                            <select id="prompt-mode" className={styles.select} value={mode} disabled={isRunning}
+                                onChange={e => { setMode(e.target.value === 'box' ? 'box' : 'trace'); setPreviewSize(null); }}>
+                                <option value="trace">Trace points</option>
+                                <option value="box" disabled={!videoPredictor}>Box{videoPredictor ? '' : ' (video only)'}</option>
+                            </select>
+                        </div>
+                    </div>
+                    {boxMode && <BoxEditor key={fp} path={fp} box={box} size={previewSize} onBox={setBox}
+                        onReady={setPreviewSize} disabled={isRunning} />}
+                    {videoPredictor && !boxMode && <>
                         <div className={styles.row}>
                             <label className={styles.label} htmlFor="max-prompt-gap">Max Prompt Gap (slices)</label>
                             <div className={styles.inputContainer}>
@@ -578,7 +592,7 @@ export default function OptionsPanel({ onSubmit, isRunning }: Props) {
                                 type="checkbox"
                                 checked={overlayAnnotationPoints}
                                 onChange={(e) => setOverlayAnnotationPoints(e.target.checked)}
-                                title="Overlay annotation prompt points with intensity 127"
+                                title="Draw the submitted prompts in the annotation overlay"
                             />
                         </div>
                     </div>

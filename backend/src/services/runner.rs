@@ -6,7 +6,7 @@ use crate::{
     services::{pipeline, progress},
 };
 
-pub async fn execute_job(state: AppState, job_id: String, request: ProcessRequest) {
+pub async fn execute_job(state: AppState, job_id: String, request: std::sync::Arc<ProcessRequest>) {
     let (progress_sender, progress_receiver) = progress::channel();
     let progress_task = tokio::spawn(progress::consume(
         state.clone(),

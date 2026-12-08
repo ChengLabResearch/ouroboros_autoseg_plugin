@@ -27,7 +27,10 @@ pub async fn process_stack(
     }
 
     let job_id = Uuid::new_v4().to_string();
-    state.create_job(job_id.clone()).await;
+    let request = std::sync::Arc::new(request);
+    state
+        .create_job(job_id.clone(), Some(request.clone()))
+        .await;
 
     let task_state = state.clone();
     let task_job_id = job_id.clone();
@@ -94,9 +97,9 @@ mod tests {
     #[tokio::test]
     async fn fresh_client_can_discover_latest_running_job_then_fetch_progress() {
         let state = state();
-        state.create_job("older".into()).await;
+        state.create_job("older".into(), None).await;
         state.complete_job("older").await;
-        state.create_job("running".into()).await;
+        state.create_job("running".into(), None).await;
         state
             .update_job_phase("running", JobPhase::Inference, 42)
             .await;
@@ -120,7 +123,7 @@ mod tests {
         assert!(HOTSTART_DELAY > 0);
 
         let state = state();
-        state.create_job("delayed".into()).await;
+        state.create_job("delayed".into(), None).await;
         // Inference has started, but a positive hotstart delay means that no
         // frame callback has been emitted yet. Transferring=100 and
         // Inference=0 are therefore the latest committed values.
@@ -145,7 +148,7 @@ mod tests {
     #[tokio::test]
     async fn latest_job_does_not_reconnect_terminal_jobs() {
         let state = state();
-        state.create_job("done".into()).await;
+        state.create_job("done".into(), None).await;
         state.complete_job("done").await;
         let latest = latest_job(State(state)).await.unwrap().0;
         assert_eq!(latest.job_id, None);

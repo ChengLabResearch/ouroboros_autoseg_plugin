@@ -9,6 +9,7 @@ vi.mock('react', async (importOriginal) => {
     return {
         ...actual,
         useState: vi.fn(),
+        useCallback: <T,>(callback: T) => callback,
         useRef: () => ({ current: null }),
         useEffect: vi.fn(),
     };
@@ -91,8 +92,8 @@ describe('inconsistent frame repair options', () => {
         expect(panel.control('Run Segmentation').disabled).toBe(false);
         panel.control('Run Segmentation').onClick?.();
         expect(panel.onSubmit).toHaveBeenCalledWith(expect.objectContaining({
-            repairInconsistentFrames: false,
-            keepUnrepaired: false,
+            repair_inconsistent_frames: false,
+            keep_unrepaired: false,
         }));
     });
 
@@ -105,20 +106,20 @@ describe('inconsistent frame repair options', () => {
         panel.control('Run Segmentation').onClick?.();
         expect(panel.onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({
             predictor_type: predictor,
-            repairInconsistentFrames: true,
-            keepUnrepaired: false,
+            repair_inconsistent_frames: true,
+            keep_unrepaired: false,
         }));
         panel.change('repair-keep-unrepaired', true);
         panel.control('Run Segmentation').onClick?.();
         expect(panel.onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({
-            repairInconsistentFrames: true,
-            keepUnrepaired: true,
+            repair_inconsistent_frames: true,
+            keep_unrepaired: true,
         }));
         panel.change('repair-keep-unrepaired', false);
         panel.control('Run Segmentation').onClick?.();
         expect(panel.onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({
-            repairInconsistentFrames: true,
-            keepUnrepaired: false,
+            repair_inconsistent_frames: true,
+            keep_unrepaired: false,
         }));
     });
 
@@ -130,8 +131,8 @@ describe('inconsistent frame repair options', () => {
         expect(panel.find((props) => props.id === 'repair-keep-unrepaired')).toBeUndefined();
         panel.control('Run Segmentation').onClick?.();
         expect(panel.onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({
-            repairInconsistentFrames: false,
-            keepUnrepaired: false,
+            repair_inconsistent_frames: false,
+            keep_unrepaired: false,
         }));
         panel.change('repair-inconsistent-frames', true);
         expect(panel.control('repair-keep-unrepaired').checked).toBe(false);
@@ -144,14 +145,14 @@ describe('input window options', () => {
         expect(panel.control('input-window').checked).toBe(false);
         expect(panel.find((props) => props.id === 'input-window-margin')).toBeUndefined();
         panel.control('Run Segmentation').onClick?.();
-        expect(panel.onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ inputWindow: null }));
+        expect(panel.onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ input_window: null }));
         panel.change('input-window', true);
         panel.change('input-window-margin', '-1');
         expect(panel.control('Run Segmentation').disabled).toBe(true);
         panel.change('input-window', false);
         expect(panel.control('Run Segmentation').disabled).toBe(false);
         panel.control('Run Segmentation').onClick?.();
-        expect(panel.onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ inputWindow: null }));
+        expect(panel.onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ input_window: null }));
     });
 
     it.each(['ImagePredictor', 'VideoPredictor'])('submits defaults and edited settings for %s', (predictor) => {
@@ -162,7 +163,7 @@ describe('input window options', () => {
         panel.control('Run Segmentation').onClick?.();
         expect(panel.onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({
             predictor_type: predictor,
-            inputWindow: { margin: 8, max_growth: 5, window_size: null },
+            input_window: { margin: 8, max_growth: 5, window_size: null },
         }));
         panel.change('input-window-margin', '0');
         panel.change('input-window-growth', '0');
@@ -170,12 +171,12 @@ describe('input window options', () => {
         expect(panel.control('Run Segmentation').disabled).toBe(false);
         panel.control('Run Segmentation').onClick?.();
         expect(panel.onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({
-            inputWindow: { margin: 0, max_growth: 0, window_size: 32 },
+            input_window: { margin: 0, max_growth: 0, window_size: 32 },
         }));
         panel.change('input-window-size', '');
         panel.control('Run Segmentation').onClick?.();
         expect(panel.onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({
-            inputWindow: { margin: 0, max_growth: 0, window_size: null },
+            input_window: { margin: 0, max_growth: 0, window_size: null },
         }));
     });
 
@@ -208,6 +209,23 @@ describe('input window options', () => {
         panel.change('input-window-size', '0');
         expect(panel.control('Run Segmentation').disabled).toBe(true);
         panel.change('input-window-size', '');
+        expect(panel.control('Run Segmentation').disabled).toBe(false);
+    });
+});
+
+describe('prompt mode', () => {
+    it('sends the legacy trace request and requires a drawn box and preview for box mode', () => {
+        const panel = form();
+        panel.control('Run Segmentation').onClick?.();
+        expect(JSON.parse(JSON.stringify(panel.onSubmit.mock.lastCall?.[0]))).toEqual({
+            file_path: '/input.tif', output_file: '/output.tif', model_type: 'sam3', predictor_type: 'ImagePredictor',
+            overlay_annotation_points: false, keep_centerline_component: false, max_prompt_gap: null,
+            input_window: null, repair_inconsistent_frames: false, keep_unrepaired: false,
+        });
+        panel.change('ImagePredictor', 'VideoPredictor');
+        panel.change('prompt-mode', 'box');
+        expect(panel.control('Run Segmentation').disabled).toBe(true);
+        panel.change('prompt-mode', 'trace');
         expect(panel.control('Run Segmentation').disabled).toBe(false);
     });
 });

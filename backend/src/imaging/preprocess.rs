@@ -61,14 +61,23 @@ fn stage_tiff_frame(prepared: &PreparedFrame) -> Result<(), AppError> {
 }
 
 fn stage_jpeg_frame(prepared: &PreparedFrame) -> Result<(), AppError> {
-    let rgb_pixels = rgb_pixels(&prepared.frame)?;
-    let file = fs::File::create(prepared.target.with_extension("jpg"))?;
-    let mut encoder = JpegEncoder::new_with_quality(file, 90);
+    encode_video_jpeg(
+        &prepared.frame,
+        fs::File::create(prepared.target.with_extension("jpg"))?,
+    )
+}
+
+pub(crate) fn encode_video_jpeg(
+    frame: &ImageFrame,
+    writer: impl std::io::Write,
+) -> Result<(), AppError> {
+    let rgb_pixels = rgb_pixels(frame)?;
+    let mut encoder = JpegEncoder::new_with_quality(writer, 90);
     encoder
         .encode(
             &rgb_pixels,
-            prepared.frame.width as u32,
-            prepared.frame.height as u32,
+            frame.width as u32,
+            frame.height as u32,
             ExtendedColorType::Rgb8,
         )
         .map_err(|error| AppError::upstream(format!("JPEG encoding failed: {error}")))?;
