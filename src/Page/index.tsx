@@ -1,5 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import styles from '../assets/styles.module.css';
+import BoxEditor from '../components/BoxEditor';
+import { usePrompt } from './usePrompt';
 import OptionsPanel from '../components/OptionsPanel';
 import { lastSettings, rememberSettings } from '../processSettings';
 import type { ProcessSettings } from '../processSettings';
@@ -18,6 +20,8 @@ const VOLUME_SERVER_URL = 'http://localhost:3001';
 export default function SAM3Page() {
     const [jobObservation, setJobObservation] = useState<JobObservation>(null);
     const [form, setForm] = useState(() => ({ key: '', settings: lastSettings() }));
+    const prompt = usePrompt(form.settings);
+    const restorePrompt = prompt.restore;
     const [run, setRun] = useState(false);
     const [jobId, setJobId] = useState<string | null>(null);
     const [startup, setStartup] = useState<StartupObservation | null>(null);
@@ -162,6 +166,7 @@ export default function SAM3Page() {
                 return;
             }
             if (restored.record.settings) {
+                restorePrompt(restored.record.settings);
                 setForm({ key: restored.jobId, settings: restored.record.settings });
                 rememberSettings(restored.record.settings);
             }
@@ -174,7 +179,7 @@ export default function SAM3Page() {
 
         tryReconnect();
         return () => { cancelled = true; };
-    }, [connected, run, jobId]);
+    }, [connected, run, jobId, restorePrompt]);
 
     useEffect(() => {
         let interval: ReturnType<typeof setInterval> | null = null;
@@ -228,6 +233,12 @@ export default function SAM3Page() {
     return (
         <div className={styles.pageLayout}>
             <div className={styles.centerArea}>
+                {prompt.boxMode && (
+                    <div className={styles.previewArea}>
+                        <BoxEditor key={prompt.path} path={prompt.path} box={prompt.box} size={prompt.size}
+                            onBox={prompt.setBox} onReady={prompt.setSize} disabled={run} />
+                    </div>
+                )}
                 <div className={styles.progressArea}>
                     <ProgressPanel
                         jobObservation={jobObservation}
@@ -245,7 +256,7 @@ export default function SAM3Page() {
 			</div>
             <div className={styles.rightSidebar}>
                 <div className={styles.optionsArea}>
-                    <OptionsPanel key={form.key} initial={form.settings}
+                    <OptionsPanel key={form.key} initial={form.settings} prompt={prompt}
                         onSubmit={handleRun}
                         isRunning={run}
                     />
