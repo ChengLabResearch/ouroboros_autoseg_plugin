@@ -19,6 +19,12 @@ pub async fn process_stack(
     Json(request): Json<ProcessRequest>,
 ) -> Result<Json<JobSubmissionResponse>, AppError> {
     request.validate()?;
+    if matches!(
+        request.prompt,
+        crate::domain::requests::PromptSelection::Box(_)
+    ) {
+        crate::config::require_box_tokenizer(&crate::config::bundled_tokenizer_path())?;
+    }
 
     let job_id = Uuid::new_v4().to_string();
     state.create_job(job_id.clone()).await;

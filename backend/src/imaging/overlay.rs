@@ -6,7 +6,7 @@ use crate::{
 pub enum OverlayMarker {
     Prompt(PointPromptKind),
     RepairedFrame,
-    InputWindow(PixelBounds),
+    Rectangle(PixelBounds),
 }
 
 pub fn draw_overlay_marker(
@@ -28,7 +28,7 @@ pub fn draw_overlay_marker(
     let x = x.round() as isize;
     let y = y.round() as isize;
     let offsets: &[(isize, isize)] = match marker {
-        OverlayMarker::InputWindow(bounds) => {
+        OverlayMarker::Rectangle(bounds) => {
             let left = bounds.left.min(width);
             let right = bounds.right.min(width);
             let top = bounds.top.min(height);

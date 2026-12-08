@@ -8,7 +8,7 @@ fn controller(options: InputWindowOptions) -> InputWindowController {
         z: 0.0,
         origin: AnnotationOrigin::Metadata,
     }];
-    let prompts = vec![VideoFramePrompt {
+    let prompts = vec![VideoFramePrompt::Points {
         frame_index: 0,
         points: vec![PointPrompt::positive(
             64.0,
@@ -284,7 +284,7 @@ fn prompts_translate_accepted_dimensions_even_after_flags_and_near_borders() {
     .into();
     let prompts = [0, 2, 3, 4]
         .into_iter()
-        .map(|frame_index| VideoFramePrompt {
+        .map(|frame_index| VideoFramePrompt::Points {
             frame_index,
             points: vec![PointPrompt::positive(
                 annotations[frame_index].x,

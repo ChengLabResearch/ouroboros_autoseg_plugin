@@ -89,3 +89,27 @@ are drawn before point and repair markers, at intensity 95 when the positive
 intensity is 96. They affect only the diagnostic TIFF. See
 [input window](../../README.md#input-window) for accepted-component feedback,
 startup constraints, flag holds, and the schema-version-3 sidecar fields.
+
+## Video box prompting
+
+Omitting `prompt_mode` selects the trace points. For one visual prompt on frame 0,
+submit the following fields with a `VideoPredictor` job.
+
+```json
+{
+  "prompt_mode": "box",
+  "box_prompt": {"frame_index": 0, "left": 56, "top": 49, "right": 106, "bottom": 103}
+}
+```
+
+Coordinates are native pixel edges. Right and bottom are exclusive and may equal
+the frame width and height. The video tracker propagates this single positive box
+through the stack. Cleanup, repair and the input window continue to use their
+existing trace geometry. The image predictor segments slices independently and
+cannot propagate a frame-0 seed.
+
+Each job writes the prompt selection beside its mask as `<stem>_prompt.json`.
+Draw Prompts outlines the submitted rectangle on frame 0 of the annotation overlay.
+Box jobs load the tokenizer shipped with the backend image. To rebuild the asset
+from OpenAI CLIP, run `python3 backend/scripts/generate_clip_tokenizer.py` and
+verify it with `(cd backend/assets && sha256sum --check tokenizer.sha256)`.

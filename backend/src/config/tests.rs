@@ -114,3 +114,12 @@ fn migration_failure_keeps_legacy_bytes_and_identifies_both_locations() {
         b"only copy"
     );
 }
+
+#[test]
+fn missing_box_tokenizer_explains_the_required_asset() {
+    let dir = tempfile::tempdir().unwrap();
+    let message = super::require_box_tokenizer(&dir.path().join("tokenizer.json"))
+        .unwrap_err()
+        .to_string();
+    assert!(message.contains("Box prompting requires the bundled CLIP tokenizer"));
+}

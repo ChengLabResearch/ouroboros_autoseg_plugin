@@ -56,6 +56,7 @@ describe('backend build fingerprints', () => {
 		root = await mkdtemp(join(tmpdir(), 'backend-fingerprint-'))
 		await mkdir(join(root, 'backend', 'src'), { recursive: true })
 		await mkdir(join(root, 'backend', 'tests'), { recursive: true })
+		await mkdir(join(root, 'backend', 'assets'), { recursive: true })
 		await mkdir(join(root, 'backend', 'licenses', 'vendored'), { recursive: true })
 		await mkdir(join(root, 'scripts'), { recursive: true })
 		await Promise.all([
@@ -66,6 +67,8 @@ describe('backend build fingerprints', () => {
 			writeFile(join(root, 'backend', 'Dockerfile'), DOCKERFILE),
 			writeFile(join(root, 'backend', 'about.hbs'), 'template-v1\n'),
 			writeFile(join(root, 'backend', 'about.toml'), 'about-v1\n'),
+			writeFile(join(root, 'backend', 'assets', 'tokenizer.json'), '{}'),
+			writeFile(join(root, 'backend', 'licenses', 'LICENSE-CLIP'), 'CLIP licence'),
 			writeFile(join(root, 'backend', 'licenses', 'LICENSE'), 'plugin-licence-v1\n'),
 			writeFile(join(root, 'backend', 'licenses', 'LICENSE-SAM'), 'licence-v1\n'),
 			writeFile(join(root, 'backend', 'licenses', 'vendored', 'CUTLASS-LICENSE.txt'), 'cuda-licence-v1\n'),
@@ -137,6 +140,8 @@ describe('backend build fingerprints', () => {
 		['lockfile', ['Cargo.lock']],
 		['licence-notice', ['about.toml']],
 		['plugin licence', ['licenses', 'LICENSE']],
+		['tokenizer', ['assets', 'tokenizer.json']],
+		['tokenizer licence', ['licenses', 'LICENSE-CLIP']],
 		['shipped licence', ['licenses', 'LICENSE-SAM']]
 	])('changes both variants for shared %s inputs', async (_label, path) => {
 		const cpuBefore = await fingerprint('cpu')

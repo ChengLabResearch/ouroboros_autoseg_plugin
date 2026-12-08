@@ -61,6 +61,11 @@ jobs:
       - name: Test frontend
         run: npm test
 
+      - name: Verify bundled CLIP tokenizer
+        if: runner.os == 'Linux'
+        working-directory: backend/assets
+        run: sha256sum --check tokenizer.sha256
+
       - name: Test diagnostic volume transfer protocol
         if: runner.os == 'Linux'
         run: python3 -m unittest discover -s backend/scripts/tests

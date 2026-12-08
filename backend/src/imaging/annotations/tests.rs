@@ -93,10 +93,10 @@ fn annotation_samples_for_video_groups_valid_points_by_frame() {
     );
 
     assert_eq!(prompts.len(), 2);
-    assert_eq!(prompts[0].frame_index, 0);
-    assert_eq!(prompts[0].points.len(), 2);
-    assert_eq!(prompts[1].frame_index, 1);
-    assert_eq!(prompts[1].points.len(), 1);
+    assert_eq!(prompts[0].frame_index(), 0);
+    assert_eq!(prompts[0].points().len(), 2);
+    assert_eq!(prompts[1].frame_index(), 1);
+    assert_eq!(prompts[1].points().len(), 1);
 }
 
 #[test]
@@ -198,7 +198,7 @@ fn fill_prompt_gaps_evenly_splits_n_plus_one_two_n_and_two_n_plus_one() {
         }
         let frames = annotation_samples_for_video(&points, 30)
             .into_iter()
-            .map(|prompt| prompt.frame_index)
+            .map(|prompt| prompt.frame_index())
             .collect::<Vec<_>>();
         assert_eq!(frames.first(), Some(&10));
         assert_eq!(frames.last(), Some(&(10 + gap)));
@@ -236,21 +236,21 @@ fn fill_prompt_gaps_preserves_rounded_annotation_collisions_and_interpolates_fra
     assert_eq!(
         prompts
             .iter()
-            .map(|prompt| prompt.frame_index)
+            .map(|prompt| prompt.frame_index())
             .collect::<Vec<_>>(),
         vec![0, 1, 2, 3, 4]
     );
-    assert_eq!(prompts[0].points.len(), 2);
-    assert_eq!(prompts[0].points[0].x, 1.0);
-    assert_eq!(prompts[0].points[1].x, 4.0);
-    assert!(prompts[1..].iter().all(|prompt| prompt.points.len() == 1));
+    assert_eq!(prompts[0].points().len(), 2);
+    assert_eq!(prompts[0].points()[0].x, 1.0);
+    assert_eq!(prompts[0].points()[1].x, 4.0);
+    assert!(prompts[1..].iter().all(|prompt| prompt.points().len() == 1));
     for point in &points[original.len()..] {
         let expected = interpolated_point_for_frame(&original, point.z as usize).unwrap();
         assert_close(point.x, expected.x);
         assert_close(point.y, expected.y);
     }
-    assert_close(prompts[1].points[0].x, 10.0);
-    assert_close(prompts[1].points[0].y, 20.0);
+    assert_close(prompts[1].points()[0].x, 10.0);
+    assert_close(prompts[1].points()[0].y, 20.0);
 }
 
 #[test]

@@ -5,6 +5,31 @@ use std::{
 
 use crate::error::AppError;
 
+/// Candle opens the bundled asset only for visual-prompt sessions.
+pub fn bundled_tokenizer_path() -> PathBuf {
+    PathBuf::from(option_env!("BUNDLED_SAM3_TOKENIZER").unwrap_or(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/assets/tokenizer.json"
+    )))
+}
+
+pub fn require_box_tokenizer(path: &Path) -> Result<(), AppError> {
+    std::fs::File::open(path)
+        .and_then(|file| {
+            if file.metadata()?.is_file() {
+                Ok(())
+            } else {
+                Err(std::io::Error::other("expected a file"))
+            }
+        })
+        .map_err(|err| {
+            AppError::internal(format!(
+                "Box prompting requires the bundled CLIP tokenizer at {}: {err}",
+                path.display()
+            ))
+        })
+}
+
 #[derive(Debug, Clone, Copy)]
 pub enum DownloadSource {
     PublicUrl(&'static str),

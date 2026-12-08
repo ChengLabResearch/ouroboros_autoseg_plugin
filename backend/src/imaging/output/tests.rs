@@ -224,17 +224,20 @@ async fn overlay_uses_every_prepared_point_with_its_original_kind_and_frame() {
     assert_eq!(
         prompts
             .iter()
-            .map(|prompt| prompt.frame_index)
+            .map(|prompt| prompt.frame_index())
             .collect::<Vec<_>>(),
         [3, 5, 7]
     );
     assert_eq!(
-        prompts[0].points.len(),
+        prompts[0].points().len(),
         2,
         "same-frame positives are retained"
     );
     for prompt in &mut prompts {
-        prompt.points.push(PointPrompt::negative(18.6, 18.4));
+        let VideoFramePrompt::Points { points, .. } = prompt else {
+            unreachable!()
+        };
+        points.push(PointPrompt::negative(18.6, 18.4));
     }
 
     for (positive_intensity, negative_intensity) in [(127, 64), (64, 63)] {
@@ -404,7 +407,7 @@ async fn repair_markers_follow_report_actions_without_requiring_frame_prompts() 
             }
         }
 
-        let prompts = vec![VideoFramePrompt {
+        let prompts = vec![VideoFramePrompt::Points {
             frame_index: 1,
             points: vec![PointPrompt::positive(2.0, 2.0, AnnotationOrigin::Metadata)],
         }];
@@ -447,7 +450,7 @@ async fn report_without_repairs_leaves_existing_prompt_overlay_byte_identical() 
         };
         2
     ];
-    let prompts = vec![VideoFramePrompt {
+    let prompts = vec![VideoFramePrompt::Points {
         frame_index: 1,
         points: vec![
             PointPrompt::positive(4.0, 4.0, AnnotationOrigin::Metadata),
@@ -529,7 +532,7 @@ async fn window_rectangles_follow_report_bounds_below_prompt_and_repair_markers(
             })
             .collect(),
     };
-    let prompts = vec![VideoFramePrompt {
+    let prompts = vec![VideoFramePrompt::Points {
         frame_index: 0,
         points: vec![PointPrompt::positive(2.0, 2.0, AnnotationOrigin::Metadata)],
     }];

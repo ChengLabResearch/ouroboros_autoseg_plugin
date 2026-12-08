@@ -322,6 +322,7 @@ TRANSFER_EVENTS="${ARTIFACT_DIR}/transfers.jsonl"
 volume_server_args=(
   --input "${INPUT_STACK}"
   --output "${VALIDATION_DIR}/${OUTPUT_NAME}"
+  --output "${VALIDATION_DIR}/${OUTPUT_NAME%.*}_prompt.json"
   --volume "${VOLUME_NAME}"
   --image "${BACKEND_IMAGE}"
   --ready-file "${VALIDATION_DIR}/volume-server.json"
@@ -499,6 +500,10 @@ outputs = [output_path]
 if overlay.lower() == "true":
     expected.append(("copy-to-host", overlay_path, "Segmentation"))
     outputs.append(overlay_path)
+metadata = Path(output_path).with_name(Path(output_path).stem + "_prompt.json")
+expected.append(("copy-to-host", str(metadata), "Segmentation"))
+if json.loads(metadata.read_text()) != {"prompt_mode": "trace", "box_prompt": None}:
+    raise SystemExit("unexpected trace prompt metadata")
 if transfers != expected:
     raise SystemExit(f"unexpected backend transfers: {transfers!r}; expected {expected!r}")
 for output in outputs:
@@ -542,6 +547,7 @@ PY
 
 if [[ -n "${OUTPUT_DIR:-}" ]]; then
   mkdir -p "${OUTPUT_DIR}"
+  cp "${VALIDATION_DIR}/${OUTPUT_NAME%.*}_prompt.json" "${OUTPUT_DIR}/"
   cp "${VALIDATION_DIR}/${OUTPUT_NAME}" "${OUTPUT_DIR}/${OUTPUT_NAME}"
   if [[ "${OVERLAY_ANNOTATION_POINTS,,}" == "true" ]]; then
     cp "${VALIDATION_DIR}/${OUTPUT_OVERLAY_NAME}" "${OUTPUT_DIR}/${OUTPUT_OVERLAY_NAME}"

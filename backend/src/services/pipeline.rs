@@ -8,7 +8,7 @@ use crate::{
     domain::{
         jobs::JobPhase,
         paths::{parse_mixed_path, MixedPathParts},
-        requests::ProcessRequest,
+        requests::{ProcessRequest, PromptSelection},
     },
     error::AppError,
     imaging::{
@@ -79,6 +79,7 @@ impl PipelinePlan {
                 artifacts.push(unrepaired_mask_path(&self.volume_output));
             }
         }
+        artifacts.push(prompt_metadata_path(&self.volume_output));
         for artifact in artifacts {
             let file_name = artifact
                 .file_name()
@@ -132,7 +133,7 @@ pub async fn prepare(
             state.config().fallback_annotation_interval,
         )
     });
-    if request.predictor_type == "VideoPredictor" {
+    if request.predictor_type == "VideoPredictor" && request.prompt == PromptSelection::Trace {
         let added_prompts = fill_prompt_gaps(
             &mut annotation_points,
             volume.geometry.frames,
@@ -145,11 +146,22 @@ pub async fn prepare(
             "Prepared video annotation prompts"
         );
     }
-    let prompts = match request.predictor_type.as_str() {
-        "ImagePredictor" => annotation_samples_for_image(&annotation_points, frames.len()),
-        "VideoPredictor" => annotation_samples_for_video(&annotation_points, frames.len()),
+    let prompts = match (&request.prompt, request.predictor_type.as_str()) {
+        (PromptSelection::Box(bounds), _) => {
+            if bounds.right > volume.geometry.width || bounds.bottom > volume.geometry.height {
+                return Err(AppError::bad_request("box_prompt extends outside frame 0"));
+            }
+            vec![VideoFramePrompt::FirstFrameBox(bounds.clone())]
+        }
+        (PromptSelection::Trace, "ImagePredictor") => {
+            annotation_samples_for_image(&annotation_points, frames.len())
+        }
+        (PromptSelection::Trace, "VideoPredictor") => {
+            annotation_samples_for_video(&annotation_points, frames.len())
+        }
         _ => unreachable!("validated by ProcessRequest::validate"),
     };
+    tracing::info!(prompt = %serde_json::to_string(&request.prompt)?, "Prepared segmentation prompts");
     let frame_name_width = frame_name_width(frames.len());
     let encoding = stage_encoding(&request.predictor_type)?;
     let staged_frames = frames
@@ -366,6 +378,11 @@ async fn save_masks(
         )
         .await?;
     }
+    tokio::fs::write(
+        prompt_metadata_path(&prepared.plan.volume_output),
+        serde_json::to_vec_pretty(&request.prompt)?,
+    )
+    .await?;
     volume::copy_to_host(
         state.http_client(),
         state.config(),
@@ -490,12 +507,11 @@ async fn segment_image_frames(
     let mut masks = Vec::with_capacity(prepared.staged_frames.len());
     let mut prompts = prepared.prompts.iter().peekable();
     for (i, staged) in prepared.staged_frames.iter().enumerate() {
-        let points = if prompts.peek().is_some_and(|prompt| prompt.frame_index == i) {
-            prompts
-                .next()
-                .expect("matching prepared prompt")
-                .points
-                .as_slice()
+        let points = if prompts
+            .peek()
+            .is_some_and(|prompt| prompt.frame_index() == i)
+        {
+            prompts.next().expect("matching prepared prompt").points()
         } else {
             &[]
         };
@@ -620,6 +636,10 @@ fn stage_encoding(predictor_type: &str) -> Result<PreparedFrameEncoding, AppErro
 
 fn annotation_overlay_path(output_path: &Path) -> PathBuf {
     output_artifact_path(output_path, "annotation_overlay", None)
+}
+
+fn prompt_metadata_path(output_path: &Path) -> PathBuf {
+    output_artifact_path(output_path, "prompt", Some("json"))
 }
 
 fn frame_repair_report_path(output_path: &Path) -> PathBuf {

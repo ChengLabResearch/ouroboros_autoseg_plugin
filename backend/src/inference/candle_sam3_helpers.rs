@@ -86,15 +86,31 @@ pub fn build_geometry_prompt(
     })
 }
 
-/// Adapt prepared pixel-space points to SAM3's normalized video prompt boundary.
+/// Adapt prepared pixel-space geometry to SAM3's normalized video prompt boundary.
 /// All points are retained; the video runtime owns its configured encoder cap.
 pub fn build_session_prompt(
-    prompts: &[PointPrompt],
+    frame: &crate::inference::video::VideoFramePrompt,
     frame_width: usize,
     frame_height: usize,
 ) -> sam3::SessionPrompt {
     let w = frame_width as f32;
     let h = frame_height as f32;
+    if let crate::inference::video::VideoFramePrompt::FirstFrameBox(b) = frame {
+        let (bw, bh) = ((b.right - b.left) as f32, (b.bottom - b.top) as f32);
+        return sam3::SessionPrompt {
+            boxes: Some(vec![(
+                (b.left as f32 + bw / 2.) / w,
+                (b.top as f32 + bh / 2.) / h,
+                bw / w,
+                bh / h,
+            )]),
+            box_labels: Some(vec![1]),
+            points: None,
+            point_labels: None,
+            text: None,
+        };
+    }
+    let prompts = frame.points();
     sam3::SessionPrompt {
         text: None,
         points: (!prompts.is_empty()).then(|| {
