@@ -3,8 +3,10 @@ import styles from '../assets/styles.module.css';
 import OptionsPanel from '../components/OptionsPanel';
 import { lastSettings, rememberSettings } from '../processSettings';
 import type { ProcessSettings } from '../processSettings';
-import ProgressPanel, { BackendStatus, ErrorEntry, VolumeServerState } from '../components/ProgressPanel';
+import ProgressPanel, { ErrorEntry, VolumeServerState } from '../components/ProgressPanel';
 import ModelsPanel from '../components/ModelsPanel';
+import { watchBackendStartup, type StartupObservation } from '../backendStartup';
+import type { LocalLaunchState } from '../statusPresentation';
 import { BACKEND_URL } from '../config';
 import { findRunningJob } from '../jobReconnect';
 import type { JobObservation, JobStatusRecord } from '../jobStatus';
@@ -18,8 +20,10 @@ export default function SAM3Page() {
     const [form, setForm] = useState(() => ({ key: '', settings: lastSettings() }));
     const [run, setRun] = useState(false);
     const [jobId, setJobId] = useState<string | null>(null);
-    const [connected, setConnected] = useState(false);
-    const [backendStatus, setBackendStatus] = useState<BackendStatus | null>(null);
+    const [startup, setStartup] = useState<StartupObservation | null>(null);
+    const connected = startup?.source === 'backend';
+    const backendStatus = startup?.status ?? null;
+    const [localLaunchState, setLocalLaunchState] = useState<LocalLaunchState | null>(null);
     const [reconnected, setReconnected] = useState(false);
     const [errors, setErrors] = useState<ErrorEntry[]>([]);
     const [volumeServer, setVolumeServer] = useState<VolumeServerState>('unchecked');
@@ -99,47 +103,18 @@ export default function SAM3Page() {
     };
 
     useEffect(() => {
-        let cancelled = false;
-        let timer: ReturnType<typeof setTimeout> | null = null;
-        const statusUrls = ['/docker-status', `${BACKEND_URL}/startup-status`];
-
-        const check = async (): Promise<void> => {
-            for (const statusUrl of statusUrls) {
-                try {
-                    const res = await fetch(statusUrl);
-                    if (!res.ok) continue;
-                    const data: BackendStatus = await res.json();
-                    if (!cancelled) {
-                        setConnected(Boolean(data.is_ready));
-                        setBackendStatus(data);
-                    }
-                    return;
-                } catch {
-                    // Try next source.
-                }
-            }
-
-            if (!cancelled) {
-                setConnected(false);
-                setBackendStatus(null);
+        const receive = (event: MessageEvent) => {
+            if (window.parent === window || event.source !== window.parent || event.data?.type !== 'local-launch-state') return;
+            const state = event.data.data?.state;
+            if (state === 'waiting-for-docker' || state === 'starting' || state === 'started' || state === 'failed' || state === 'idle') {
+                setLocalLaunchState(state);
             }
         };
-
-        const poll = async (delayMs: number) => {
-            if (cancelled) return;
-            timer = setTimeout(async () => {
-                await check();
-                await poll(5000);
-            }, delayMs);
-        };
-
-        // Give backend container a small startup grace period in dev.
-        poll(2500);
-
-        return () => {
-            cancelled = true;
-            if (timer) clearTimeout(timer);
-        };
+        window.addEventListener('message', receive);
+        const stop = watchBackendStartup(BACKEND_URL, setStartup, () => {
+            if (window.parent !== window) window.parent.postMessage({ type: 'request-local-launch-state', data: {} }, '*');
+        }, import.meta.env.DEV);
+        return () => { stop(); window.removeEventListener('message', receive); };
     }, []);
 
     const handleRun = async (settings: ProcessSettings) => {
@@ -260,6 +235,7 @@ export default function SAM3Page() {
                         jobId={jobId}
                         connected={connected}
                         backendStatus={backendStatus}
+                        localLaunchState={connected ? null : localLaunchState}
                         reconnected={reconnected}
                         errors={errors}
                         onDismissError={dismissError}

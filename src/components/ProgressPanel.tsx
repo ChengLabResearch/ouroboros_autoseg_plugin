@@ -1,6 +1,6 @@
 import styles from '../assets/styles.module.css';
 import { presentInitialization, STATUS_LABELS } from '../statusPresentation';
-import type { BackendStatus, VolumeServerState } from '../statusPresentation';
+import type { BackendStatus, LocalLaunchState, VolumeServerState } from '../statusPresentation';
 import { presentJob } from '../jobStatus';
 import type { JobObservation } from '../jobStatus';
 import StatusLabel from './StatusLabel';
@@ -14,6 +14,7 @@ export default function ProgressPanel({
     jobId,
     connected,
     backendStatus,
+    localLaunchState,
     reconnected,
     errors = [],
     onDismissError,
@@ -24,12 +25,13 @@ export default function ProgressPanel({
     jobId: string | null,
     connected: boolean,
     backendStatus: BackendStatus | null,
+    localLaunchState?: LocalLaunchState | null,
     reconnected?: boolean,
     errors?: ErrorEntry[],
     onDismissError?: (id: string) => void,
     volumeServer?: VolumeServerState
 }) {
-    const initialization = presentInitialization(backendStatus, connected ? volumeServer : undefined);
+    const initialization = presentInitialization(backendStatus, connected ? volumeServer : undefined, localLaunchState);
     const task = presentJob(jobObservation, isRunning, jobId);
 
     return (
