@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { usePrompt } from '../Page/usePrompt';
+import HelpRow from './HelpRow';
 import OptionsPanel from './OptionsPanel';
 
 vi.mock('react', async (importOriginal) => {
@@ -61,6 +62,7 @@ function form() {
                     if (found) return found;
                 }
             } else if (isValidElement<Control>(node)) {
+                if (node.type === HelpRow) return visit(HelpRow(node.props as Parameters<typeof HelpRow>[0]));
                 if (match(node.props)) return node.props;
                 return visit(node.props.children);
             }
@@ -251,4 +253,26 @@ it('shares the decoded frame and rectangle with Run and clears both on a new inp
     panel.change('Drag file here...', '/next.tif');
     expect(panel.prompt()).toMatchObject({ path: '/next.tif', box: null, size: null });
     expect(panel.control('Run Segmentation').disabled).toBe(true);
+});
+
+it('links every expanded option to its tooltip and keeps validation inline', () => {
+    const panel = form();
+    panel.change('ImagePredictor', 'VideoPredictor');
+    panel.change('input-window', true);
+    panel.change('repair-inconsistent-frames', true);
+    const html = panel.html();
+    for (const [id, phrase] of Object.entries({
+        'input-file': 'straightened TIFF', 'output-file': 'output segmentation mask',
+        predictor: 'tracks the structure', model: 'Choose the checkpoint', 'prompt-mode': 'rectangle on frame 0',
+        'max-prompt-gap': 'interpolated prompts', 'input-window': 'window following the accepted component',
+        'input-window-margin': '8 px', 'input-window-growth': '5 px', 'input-window-size': 'unrestricted input',
+        'keep-centerline-component': 'connected region', 'repair-inconsistent-frames': 'suspect masks',
+        'repair-keep-unrepaired': 'before inconsistent-frame repair', 'draw-prompts': 'annotation overlay',
+    })) {
+        expect(html).toContain(`aria-describedby="${id}-help"`);
+        expect(html).toMatch(new RegExp(`role="tooltip" id="${id}-help"[^>]*>[^<]*${phrase}`));
+    }
+    expect(html).not.toMatch(/<p\b/);
+    panel.change('input-window-margin', '-1');
+    expect(panel.html()).toContain('<p role="alert">');
 });

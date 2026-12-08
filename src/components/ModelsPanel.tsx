@@ -87,6 +87,7 @@ export default function ModelsPanel({ connected }: { connected: boolean }) {
                 <div className={styles.section}>
                     <ModelStatusNotice error={statusError} snapshot={snapshot} />
                     <ModelDownload
+                        model="sam3"
                         label="SAM3 (Official; Authenticated)"
                         status={snapshot?.downloads.sam3}
                         statusError={statusError}
@@ -106,6 +107,7 @@ export default function ModelsPanel({ connected }: { connected: boolean }) {
                         />
                     </ModelDownload>
                     <ModelDownload
+                        model="medical_sam3"
                         label="SAM3 (Medical)"
                         status={snapshot?.downloads.medical_sam3}
                         statusError={statusError}
