@@ -11,6 +11,7 @@ export const STATUS_LABELS = {
 } as const;
 
 export type PresentationStatus = keyof typeof STATUS_LABELS;
+export type LocalLaunchState = 'idle' | 'waiting-for-docker' | 'starting' | 'started' | 'failed';
 export type BackendStep = { name: string; status: string; };
 export type BackendStatus = {
     is_ready: boolean;
@@ -56,7 +57,14 @@ function presentStep(step: BackendStep): StepDisplay {
 export function presentInitialization(
     snapshot: BackendStatus | null,
     browserVolume?: VolumeServerState,
+    host?: LocalLaunchState | null,
 ): { summary: StatusDisplay; steps: StepDisplay[]; } {
+    if (!snapshot?.is_ready && host === 'waiting-for-docker') {
+        return { summary: { status: 'waiting', label: 'Waiting for Docker' }, steps: snapshot?.initialization_steps.map(presentStep) ?? [] };
+    }
+    if (!snapshot && (host === 'starting' || host === 'started')) {
+        return { summary: { status: 'running', label: 'Backend starting' }, steps: [] };
+    }
     if (!snapshot) {
         return { summary: { status: 'waiting', label: 'Waiting for startup status' }, steps: [] };
     }
