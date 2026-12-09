@@ -70,7 +70,7 @@ async function findDevImage(daemonPlatform) {
     const { fingerprint } = await buildFingerprint({
         root: __dirname,
         variant,
-        platform: service.platform || process.env.DOCKER_DEFAULT_PLATFORM || daemonPlatform
+        platform: service.platform || daemonPlatform
     })
     // --all includes CI images kept by digest after their local tag moved.
     const matches = execFileSync('docker', [
