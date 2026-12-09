@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
 import styles from '../assets/styles.module.css';
 import { formatDownloadBytes, isActiveDownload } from '../modelDownloads';
-import type { DownloadRequestFeedback, ModelDownloadStatus, ModelStatusError } from '../modelDownloads';
+import type { DownloadRequestFeedback, ModelDownloadStatus, ModelStatusError, ModelType } from '../modelDownloads';
+import HelpRow from './HelpRow';
 import Notice from './Notice';
 
 const stateLabels: Record<ModelDownloadStatus['state'], string> = {
@@ -15,6 +16,7 @@ const stateLabels: Record<ModelDownloadStatus['state'], string> = {
 
 export default function ModelDownload({
     label,
+    model,
     status,
     statusError,
     fresh,
@@ -25,6 +27,7 @@ export default function ModelDownload({
     children,
 }: {
     label: string;
+    model: ModelType;
     status: ModelDownloadStatus | undefined;
     statusError: ModelStatusError | null;
     fresh: boolean;
@@ -51,9 +54,7 @@ export default function ModelDownload({
 
     return (
         <div className={styles.sam3Container}>
-            <div className={styles.row}>
-                <span className={styles.label}>{label}</span>
-            </div>
+            <HelpRow id={`model-${model}`} label={label} />
             <div className={styles.row}>
                 {children}
                 <button

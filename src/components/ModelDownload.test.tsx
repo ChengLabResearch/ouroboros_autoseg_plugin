@@ -6,6 +6,7 @@ import type { ModelDownloadStatus } from '../modelDownloads';
 
 function markup(status: ModelDownloadStatus | undefined, props: Partial<Parameters<typeof ModelDownload>[0]> = {}): string {
     return renderToStaticMarkup(<ModelDownload
+        model="medical_sam3"
         label="SAM3 (Medical)"
         status={status}
         statusError={null}
@@ -122,4 +123,15 @@ describe('model download progress', () => {
         expect(html).toContain('disabled=""');
         expect(html).not.toContain('role="progressbar"');
     });
+});
+
+it('describes both checkpoints for keyboard and screen reader users', () => {
+    const official = markup(undefined, { model: 'sam3', label: 'SAM3 (Official; Authenticated)' });
+    const medical = markup(undefined);
+    expect(official).toContain('aria-describedby="model-sam3-help"');
+    expect(official).toContain('facebook/sam3');
+    expect(official).toContain('Hugging Face token');
+    expect(medical).toContain('aria-describedby="model-medical_sam3-help"');
+    expect(medical).toContain('ChongCong/Medical-SAM3');
+    expect(medical).toContain('without a token');
 });

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import HelpRow from './HelpRow';
 import styles from '../assets/styles.module.css';
 
 import type { usePrompt } from '../Page/usePrompt';
@@ -331,257 +332,164 @@ export default function OptionsPanel({ onSubmit, isRunning, initial, prompt }: P
                 </div>
 
                 <div className={styles.section}>
-                    <div className={styles.row}>
-                        <span className={styles.label}>Input File</span>
-                        <div className={styles.inputContainer}>
-                            <input 
-                                ref={inputFileRef}
-                                className={styles.input} 
-                                value={fp} 
-                                onChange={e => selectInput(e.target.value)}
-                                placeholder="Drag file here..." 
-                                onDropCapture={(e) => handleDrop(e, selectInput)}
-                                onDrop={(e) => handleDrop(e, selectInput)}
-                                onDragOver={handleDragOver} 
-                            />
-                        </div>
-                    </div>
+                    <HelpRow id="input-file" label="Input File">
+                        <input
+                            ref={inputFileRef}
+                            className={styles.input}
+                            value={fp}
+                            onChange={e => selectInput(e.target.value)}
+                            placeholder="Drag file here..."
+                            onDropCapture={(e) => handleDrop(e, selectInput)}
+                            onDrop={(e) => handleDrop(e, selectInput)}
+                            onDragOver={handleDragOver}
+                        />
+                    </HelpRow>
 
-                    <div className={styles.row}>
-                        <span className={styles.label}>Output File</span>
-                        <div className={styles.inputContainer}>
-                            <input 
-                                ref={outputFileRef}
-                                className={styles.input} 
-                                value={outFp} 
-                                onChange={e => setOutFp(e.target.value)} 
-                                placeholder="/path/to/output.tif" 
-                                onDropCapture={(e) => handleDrop(e, setOutFp)}
-                                onDrop={(e) => handleDrop(e, setOutFp)} 
-                                onDragOver={handleDragOver} 
-                            />
-                        </div>
-                    </div>
+                    <HelpRow id="output-file" label="Output File">
+                        <input
+                            ref={outputFileRef}
+                            className={styles.input}
+                            value={outFp}
+                            onChange={e => setOutFp(e.target.value)}
+                            placeholder="/path/to/output.tif"
+                            onDropCapture={(e) => handleDrop(e, setOutFp)}
+                            onDrop={(e) => handleDrop(e, setOutFp)}
+                            onDragOver={handleDragOver}
+                        />
+                    </HelpRow>
 
-                    <div className={styles.row}>
-                        <span className={styles.label}>Predictor</span>
-                        <div className={styles.inputContainer}>
-                            <select className={styles.select} value={predictor} onChange={e => prompt.selectPredictor(e.target.value)}>
-                                <option value="ImagePredictor">Image Predictor</option>
-                                <option value="VideoPredictor">Video Predictor</option>
-                            </select>
-                        </div>
-                    </div>
+                    <HelpRow id="predictor" label="Predictor">
+                        <select className={styles.select} value={predictor} onChange={e => prompt.selectPredictor(e.target.value)}>
+                            <option value="ImagePredictor">Image Predictor</option>
+                            <option value="VideoPredictor">Video Predictor</option>
+                        </select>
+                    </HelpRow>
 
-                    <div className={styles.row}>
-                        <span className={styles.label}>Model</span>
-                        <div className={styles.inputContainer}>
-                            <select className={styles.select} value={model} onChange={e => setModel(e.target.value)}>
-                                <option value="sam3">Sam3</option>
-                                <option value="medical_sam3">Medical SAM3</option>
-                            </select>
-                        </div>
-                    </div>
+                    <HelpRow id="model" label="Model">
+                        <select className={styles.select} value={model} onChange={e => setModel(e.target.value)}>
+                            <option value="sam3">Sam3</option>
+                            <option value="medical_sam3">Medical SAM3</option>
+                        </select>
+                    </HelpRow>
 
-                    <div className={styles.row}>
-                        <label htmlFor="prompt-mode" className={styles.label}>Prompt mode</label>
-                        <div className={styles.inputContainer}>
-                            <select id="prompt-mode" className={styles.select} value={mode} disabled={isRunning}
-                                onChange={e => prompt.selectMode(e.target.value === 'box' ? 'box' : 'trace')}>
-                                <option value="trace">Trace points</option>
-                                <option value="box" disabled={!videoPredictor}>Box{videoPredictor ? '' : ' (video only)'}</option>
-                            </select>
-                        </div>
-                    </div>
+                    <HelpRow id="prompt-mode" label="Prompt mode">
+                        <select className={styles.select} value={mode} disabled={isRunning}
+                            onChange={e => prompt.selectMode(e.target.value === 'box' ? 'box' : 'trace')}>
+                            <option value="trace">Trace points</option>
+                            <option value="box" disabled={!videoPredictor}>Box{videoPredictor ? '' : ' (video only)'}</option>
+                        </select>
+                    </HelpRow>
                     {videoPredictor && !boxMode && <>
-                        <div className={styles.row}>
-                            <label className={styles.label} htmlFor="max-prompt-gap">Max Prompt Gap (slices)</label>
-                            <div className={styles.inputContainer}>
-                                <input
-                                    id="max-prompt-gap"
-                                    className={styles.input}
-                                    type="number"
-                                    min="1"
-                                    step="1"
-                                    placeholder="Off"
-                                    value={maxPromptGap}
-                                    onChange={(e) => {
-                                        setMaxPromptGap(e.target.value);
-                                        setPromptGapBadInput(e.target.validity.badInput);
-                                    }}
-                                    aria-invalid={!validPromptGap}
-                                    aria-describedby="prompt-gap-help"
-                                />
-                            </div>
-                        </div>
-                        <p id="prompt-gap-help">
-                            Leave blank to keep the original prompts. A positive integer adds
-                            interpolated prompts only between existing prompts; leading and trailing
-                            slices are unchanged. Small gaps retain more tracker states and use more
-                            memory. Added positive points force the traced location into the mask,
-                            including off-target tissue if the trace misses the lumen. Draw Prompts
-                            marks added prompts with hollow diamonds.
-                        </p>
+                        <HelpRow id="max-prompt-gap" label="Max Prompt Gap (slices)">
+                            <input
+                                className={styles.input}
+                                type="number"
+                                min="1"
+                                step="1"
+                                placeholder="Off"
+                                value={maxPromptGap}
+                                onChange={(e) => {
+                                    setMaxPromptGap(e.target.value);
+                                    setPromptGapBadInput(e.target.validity.badInput);
+                                }}
+                                aria-invalid={!validPromptGap}
+                            />
+                        </HelpRow>
                         {!validPromptGap && <p role="alert">Enter a positive whole number of slices, or leave blank to turn this off.</p>}
                     </>}
 
-                    <div className={styles.row}>
-                        <label className={styles.label} htmlFor="input-window">Restrict Input Window</label>
-                        <div className={styles.inputContainer}>
-                            <input
-                                id="input-window"
-                                type="checkbox"
-                                checked={inputWindowEnabled}
-                                onChange={(e) => setInputWindowEnabled(e.target.checked)}
-                                aria-describedby="input-window-help"
-                            />
-                        </div>
-                    </div>
-                    <p id="input-window-help">
-                        Blanks the background outside a window following the accepted component
-                        around the trace, without cropping or changing frame geometry. Flagged masks
-                        hold the last accepted window; prompted frames recenter it at the same size.
-                    </p>
+                    <HelpRow id="input-window" label="Restrict Input Window">
+                        <input
+                            type="checkbox"
+                            checked={inputWindowEnabled}
+                            onChange={(e) => setInputWindowEnabled(e.target.checked)}
+                        />
+                    </HelpRow>
                     {inputWindowEnabled && <>
-                        <p>
-                            Recommended starting settings: margin 8 px, maximum growth 5 px per edge
-                            per frame, and blank initial size for unrestricted startup. Smaller margins
-                            or growth limits can exclude parts of a changing structure.
-                        </p>
-                        <div className={styles.row}>
-                            <label className={styles.label} htmlFor="input-window-margin">Window Margin (px)</label>
-                            <div className={styles.inputContainer}>
-                                <input
-                                    id="input-window-margin"
-                                    className={styles.input}
-                                    type="number"
-                                    min="0"
-                                    step="1"
-                                    value={windowMargin}
-                                    onChange={(e) => {
-                                        setWindowMargin(e.target.value);
-                                        setWindowMarginBadInput(e.target.validity.badInput);
-                                    }}
-                                    aria-invalid={!validWindowMargin}
-                                />
-                            </div>
-                        </div>
-                        <div className={styles.row}>
-                            <label className={styles.label} htmlFor="input-window-growth">Maximum Window Growth (px/frame)</label>
-                            <div className={styles.inputContainer}>
-                                <input
-                                    id="input-window-growth"
-                                    className={styles.input}
-                                    type="number"
-                                    min="0"
-                                    step="1"
-                                    value={windowGrowth}
-                                    onChange={(e) => {
-                                        setWindowGrowth(e.target.value);
-                                        setWindowGrowthBadInput(e.target.validity.badInput);
-                                    }}
-                                    aria-invalid={!validWindowGrowth}
-                                />
-                            </div>
-                        </div>
-                        <div className={styles.row}>
-                            <label className={styles.label} htmlFor="input-window-size">Initial Window Size (px)</label>
-                            <div className={styles.inputContainer}>
-                                <input
-                                    id="input-window-size"
-                                    className={styles.input}
-                                    type="number"
-                                    min="1"
-                                    step="1"
-                                    placeholder="Unrestricted"
-                                    value={windowSize}
-                                    onChange={(e) => {
-                                        setWindowSize(e.target.value);
-                                        setWindowSizeBadInput(e.target.validity.badInput);
-                                    }}
-                                    aria-invalid={!validWindowSize}
-                                    aria-describedby="input-window-size-help"
-                                />
-                            </div>
-                        </div>
-                        <p id="input-window-size-help">
-                            Leave blank for unrestricted input until a component is accepted. Enter a
-                            positive whole number to use a trace-centred square during startup.
-                            After startup, the window follows accepted components and can change size.
-                        </p>
-                        <p>
-                            Small accepted components can shrink the window enough to miss part of the
-                            structure. Flag holds keep that window; prompt recentering moves it without
-                            enlarging it. Review the output for missed regions as well as leakage.
-                        </p>
+                        <HelpRow id="input-window-margin" label="Window Margin (px)">
+                            <input
+                                className={styles.input}
+                                type="number"
+                                min="0"
+                                step="1"
+                                value={windowMargin}
+                                onChange={(e) => {
+                                    setWindowMargin(e.target.value);
+                                    setWindowMarginBadInput(e.target.validity.badInput);
+                                }}
+                                aria-invalid={!validWindowMargin}
+                            />
+                        </HelpRow>
+                        <HelpRow id="input-window-growth" label="Maximum Window Growth (px/frame)">
+                            <input
+                                className={styles.input}
+                                type="number"
+                                min="0"
+                                step="1"
+                                value={windowGrowth}
+                                onChange={(e) => {
+                                    setWindowGrowth(e.target.value);
+                                    setWindowGrowthBadInput(e.target.validity.badInput);
+                                }}
+                                aria-invalid={!validWindowGrowth}
+                            />
+                        </HelpRow>
+                        <HelpRow id="input-window-size" label="Initial Window Size (px)">
+                            <input
+                                className={styles.input}
+                                type="number"
+                                min="1"
+                                step="1"
+                                placeholder="Unrestricted"
+                                value={windowSize}
+                                onChange={(e) => {
+                                    setWindowSize(e.target.value);
+                                    setWindowSizeBadInput(e.target.validity.badInput);
+                                }}
+                                aria-invalid={!validWindowSize}
+                            />
+                        </HelpRow>
                         {!validInputWindow && <p role="alert">
                             Margin and growth must be nonnegative whole numbers. Window size must be
                             a positive whole number, or blank for unrestricted startup.
                         </p>}
                     </>}
 
-                    <div className={styles.row}>
-                        <label className={styles.label} htmlFor="keep-centerline-component">Keep Centre-line Component</label>
-                        <div className={styles.inputContainer}>
-                            <input
-                                id="keep-centerline-component"
-                                type="checkbox"
-                                checked={keepCenterlineComponent}
-                                onChange={(e) => setKeepCenterlineComponent(e.target.checked)}
-                                aria-describedby="centerline-component-help"
-                            />
-                        </div>
-                    </div>
-                    <p id="centerline-component-help">
-                        Keeps one connected region per slice. Separate branches or folds may be removed.
-                        If no foreground is within 10 pixels of the centre line, the slice is unchanged.
-                    </p>
+                    <HelpRow id="keep-centerline-component" label="Keep Centre-line Component">
+                        <input
+                            type="checkbox"
+                            checked={keepCenterlineComponent}
+                            onChange={(e) => setKeepCenterlineComponent(e.target.checked)}
+                        />
+                    </HelpRow>
 
-                    <div className={styles.row}>
-                        <label className={styles.label} htmlFor="repair-inconsistent-frames">Repair Inconsistent Frames</label>
-                        <div className={styles.inputContainer}>
-                            <input
-                                id="repair-inconsistent-frames"
-                                type="checkbox"
-                                checked={repairFramesEnabled}
-                                onChange={(e) => {
-                                    setRepairFramesEnabled(e.target.checked);
-                                    if (!e.target.checked) setKeepUnrepaired(false);
-                                }}
-                                aria-describedby="frame-repair-help"
-                            />
-                        </div>
-                    </div>
-                    <p id="frame-repair-help">
-                        Keeps trace components, preserves plausible frames, and uses neighbouring
-                        accepted frames to clip suspect masks or replace dropouts. A flags JSON file
-                        lists frames for review.
-                    </p>
+                    <HelpRow id="repair-inconsistent-frames" label="Repair Inconsistent Frames">
+                        <input
+                            type="checkbox"
+                            checked={repairFramesEnabled}
+                            onChange={(e) => {
+                                setRepairFramesEnabled(e.target.checked);
+                                if (!e.target.checked) setKeepUnrepaired(false);
+                            }}
+                        />
+                    </HelpRow>
                     {repairFramesEnabled &&
-                        <div className={styles.row}>
-                            <label className={styles.label} htmlFor="repair-keep-unrepaired">Keep Unrepaired Stack</label>
-                            <div className={styles.inputContainer}>
-                                <input
-                                    id="repair-keep-unrepaired"
-                                    type="checkbox"
-                                    checked={keepUnrepaired}
-                                    onChange={(e) => setKeepUnrepaired(e.target.checked)}
-                                />
-                            </div>
-                        </div>
+                        <HelpRow id="repair-keep-unrepaired" label="Keep Unrepaired Stack">
+                            <input
+                                type="checkbox"
+                                checked={keepUnrepaired}
+                                onChange={(e) => setKeepUnrepaired(e.target.checked)}
+                            />
+                        </HelpRow>
                     }
 
-                    <div className={styles.row}>
-                        <span className={styles.label}>Draw Prompts</span>
-                        <div className={styles.inputContainer}>
-                            <input
-                                type="checkbox"
-                                checked={overlayAnnotationPoints}
-                                onChange={(e) => setOverlayAnnotationPoints(e.target.checked)}
-                                title="Draw the submitted prompts in the annotation overlay"
-                            />
-                        </div>
-                    </div>
+                    <HelpRow id="draw-prompts" label="Draw Prompts">
+                        <input
+                            type="checkbox"
+                            checked={overlayAnnotationPoints}
+                            onChange={(e) => setOverlayAnnotationPoints(e.target.checked)}
+                        />
+                    </HelpRow>
                 </div>
 
             </div>
