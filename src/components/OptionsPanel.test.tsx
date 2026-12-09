@@ -2,6 +2,7 @@ import { isValidElement, useState } from 'react';
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { usePrompt } from '../Page/usePrompt';
 import OptionsPanel from './OptionsPanel';
 
 vi.mock('react', async (importOriginal) => {
@@ -38,17 +39,19 @@ beforeEach(() => {
     // form without adding a browser environment dependency to the test suite.
     vi.mocked(useState).mockImplementation(((initial: unknown) => {
         const index = cursor++;
-        if (!(index in states)) states[index] = initial;
-        return [states[index], (value: unknown) => { states[index] = value; }];
+        if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial;
+        return [states[index], (value: unknown) => { states[index] = typeof value === 'function' ? value(states[index]) : value; }];
     }) as typeof useState);
 });
 
 function form() {
     const onSubmit = vi.fn();
     let tree: ReactNode;
+    let prompt: ReturnType<typeof usePrompt>;
     const render = () => {
         cursor = 0;
-        tree = OptionsPanel({ onSubmit, isRunning: false });
+        prompt = usePrompt();
+        tree = OptionsPanel({ onSubmit, isRunning: false, prompt });
     };
     const find = (match: (control: Control) => boolean): Control | undefined => {
         const visit = (node: ReactNode): Control | undefined => {
@@ -81,7 +84,7 @@ function form() {
     render();
     change('Drag file here...', '/input.tif');
     change('/path/to/output.tif', '/output.tif');
-    return { onSubmit, control, change, find, html: () => renderToStaticMarkup(tree) };
+    return { onSubmit, control, change, find, prompt: () => prompt, render, html: () => renderToStaticMarkup(tree) };
 }
 
 describe('inconsistent frame repair options', () => {
@@ -228,4 +231,24 @@ describe('prompt mode', () => {
         panel.change('prompt-mode', 'trace');
         expect(panel.control('Run Segmentation').disabled).toBe(false);
     });
+});
+
+it('shares the decoded frame and rectangle with Run and clears both on a new input', () => {
+    const panel = form();
+    panel.change('ImagePredictor', 'VideoPredictor');
+    panel.change('prompt-mode', 'box');
+    const box = { left: 20, top: 11, right: 70, bottom: 52 };
+    panel.prompt().setSize({ width: 160, height: 160 });
+    panel.render();
+    expect(panel.control('Run Segmentation').disabled).toBe(true);
+    panel.prompt().setBox(box);
+    panel.render();
+    expect(panel.control('Run Segmentation').disabled).toBe(false);
+    panel.control('Run Segmentation').onClick?.();
+    expect(panel.onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({
+        prompt_mode: 'box', box_prompt: { ...box, frame_index: 0 },
+    }));
+    panel.change('Drag file here...', '/next.tif');
+    expect(panel.prompt()).toMatchObject({ path: '/next.tif', box: null, size: null });
+    expect(panel.control('Run Segmentation').disabled).toBe(true);
 });

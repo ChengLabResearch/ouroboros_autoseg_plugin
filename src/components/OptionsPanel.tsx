@@ -1,24 +1,20 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import styles from '../assets/styles.module.css';
 
-import BoxEditor from './BoxEditor';
-import type { Size } from './boxGeometry';
-import type { PixelBox, ProcessSettings } from '../processSettings';
+import type { usePrompt } from '../Page/usePrompt';
+import type { ProcessSettings } from '../processSettings';
 
 type Props = {
     onSubmit: (settings: ProcessSettings) => void;
     isRunning: boolean;
     initial?: ProcessSettings;
+    prompt: ReturnType<typeof usePrompt>;
 };
 
-export default function OptionsPanel({ onSubmit, isRunning, initial }: Props) {
-    const [fp, setFp] = useState(initial?.file_path ?? '');
+export default function OptionsPanel({ onSubmit, isRunning, initial, prompt }: Props) {
+    const { path: fp, predictor, mode, box, size: previewSize, boxMode, selectInput } = prompt;
     const [outFp, setOutFp] = useState(initial?.output_file ?? '');
     const [model, setModel] = useState(initial?.model_type ?? 'sam3');
-    const [predictor, setPredictor] = useState(initial?.predictor_type ?? 'ImagePredictor');
-    const [mode, setMode] = useState<'trace' | 'box'>(initial?.prompt_mode ?? 'trace');
-    const [box, setBox] = useState<PixelBox | null>(initial?.box_prompt ?? null);
-    const [previewSize, setPreviewSize] = useState<Size | null>(null);
     const [overlayAnnotationPoints, setOverlayAnnotationPoints] = useState(initial?.overlay_annotation_points ?? false);
     const [keepCenterlineComponent, setKeepCenterlineComponent] = useState(initial?.keep_centerline_component ?? false);
     const [maxPromptGap, setMaxPromptGap] = useState(String(initial?.max_prompt_gap ?? ''));
@@ -34,13 +30,6 @@ export default function OptionsPanel({ onSubmit, isRunning, initial }: Props) {
     const [windowSizeBadInput, setWindowSizeBadInput] = useState(false);
     const inputFileRef = useRef<HTMLInputElement | null>(null);
     const outputFileRef = useRef<HTMLInputElement | null>(null);
-
-    const selectInput = useCallback((path: string) => {
-        if (path === fp) return;
-        setFp(path);
-        setBox(null);
-        setPreviewSize(null);
-    }, [fp]);
 
     const normalizeFileUri = (uri: string): string => {
         let cleaned = uri.trim();
@@ -288,7 +277,6 @@ export default function OptionsPanel({ onSubmit, isRunning, initial }: Props) {
     }, [selectInput]);
 
     const videoPredictor = predictor === 'VideoPredictor';
-    const boxMode = mode === 'box' && videoPredictor;
     const validBox = box && previewSize && box.left >= 0 && box.top >= 0 && box.right <= previewSize.width &&
         box.bottom <= previewSize.height && box.left < box.right && box.top < box.bottom;
     const gapValue = Number(maxPromptGap);
@@ -378,7 +366,7 @@ export default function OptionsPanel({ onSubmit, isRunning, initial }: Props) {
                     <div className={styles.row}>
                         <span className={styles.label}>Predictor</span>
                         <div className={styles.inputContainer}>
-                            <select className={styles.select} value={predictor} onChange={e => { setPredictor(e.target.value); setMode('trace'); setPreviewSize(null); }}>
+                            <select className={styles.select} value={predictor} onChange={e => prompt.selectPredictor(e.target.value)}>
                                 <option value="ImagePredictor">Image Predictor</option>
                                 <option value="VideoPredictor">Video Predictor</option>
                             </select>
@@ -399,14 +387,12 @@ export default function OptionsPanel({ onSubmit, isRunning, initial }: Props) {
                         <label htmlFor="prompt-mode" className={styles.label}>Prompt mode</label>
                         <div className={styles.inputContainer}>
                             <select id="prompt-mode" className={styles.select} value={mode} disabled={isRunning}
-                                onChange={e => { setMode(e.target.value === 'box' ? 'box' : 'trace'); setPreviewSize(null); }}>
+                                onChange={e => prompt.selectMode(e.target.value === 'box' ? 'box' : 'trace')}>
                                 <option value="trace">Trace points</option>
                                 <option value="box" disabled={!videoPredictor}>Box{videoPredictor ? '' : ' (video only)'}</option>
                             </select>
                         </div>
                     </div>
-                    {boxMode && <BoxEditor key={fp} path={fp} box={box} size={previewSize} onBox={setBox}
-                        onReady={setPreviewSize} disabled={isRunning} />}
                     {videoPredictor && !boxMode && <>
                         <div className={styles.row}>
                             <label className={styles.label} htmlFor="max-prompt-gap">Max Prompt Gap (slices)</label>
