@@ -11,7 +11,7 @@ import { watchBackendStartup, type StartupObservation } from '../backendStartup'
 import type { LocalLaunchState } from '../statusPresentation';
 import { BACKEND_URL } from '../config';
 import { findRunningJob } from '../jobReconnect';
-import type { JobObservation, JobStatusRecord } from '../jobStatus';
+import { jobFailureMessage, type JobObservation, type JobStatusRecord } from '../jobStatus';
 
 const MAX_ERRORS = 5;
 const DEDUP_WINDOW_MS = 5000;
@@ -123,7 +123,7 @@ export default function SAM3Page() {
 
     const handleRun = async (settings: ProcessSettings) => {
         setRun(true);
-        setJobObservation(null);
+        setJobObservation({ kind: 'pending', model: settings.model_type });
         clearStoredJobId();
         try {
             const res = await fetch(`${BACKEND_URL}/process-stack`, {
@@ -192,17 +192,17 @@ export default function SAM3Page() {
                         setJobObservation({ kind: 'status', record: data });
                         if(data.status === 'completed' || data.status === 'error') {
                             if (data.status === 'error') {
-                                addError(data.error ?? `${data.active_phase ?? 'Unknown'} phase failed`);
+                                addError(jobFailureMessage(data));
                             }
                             setRun(false);
                             setJobId(null);
                             clearStoredJobId();
                         }
                     } else if (res.status === 404) {
-                        setJobObservation((previous) => ({
+                        setJobObservation(previous => previous?.kind === 'missing' ? previous : {
                             kind: 'missing',
-                            lastRecord: previous?.kind === 'status' ? previous.record : previous?.lastRecord ?? null,
-                        }));
+                            lastRecord: previous?.kind === 'status' ? previous.record : null,
+                        });
                         addError('Job disappeared from the backend before it completed.');
                         setRun(false);
                         setJobId(null);

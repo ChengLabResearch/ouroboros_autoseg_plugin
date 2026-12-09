@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import ProgressPanel from './ProgressPanel';
 import type { BackendStatus } from './ProgressPanel';
-import type { JobStatusRecord } from '../jobStatus';
+import { jobFailureMessage, type JobStatusRecord } from '../jobStatus';
 
 function snapshot(steps: BackendStatus['initialization_steps'], is_ready = false): BackendStatus {
     return { is_ready, initialization_steps: steps, start_time: null, ready_time: null };
@@ -115,6 +115,31 @@ describe('task presentation', () => {
         expect(html).toMatch(/aria-label="Transferring"[^>]+aria-valuetext="Complete"/);
         expect(html).toMatch(/aria-label="Inference"[^>]+aria-valuenow="0"[^>]+aria-valuetext="Running"/);
         expect(html).toMatch(/aria-label="Saving"[^>]+aria-valuetext="Waiting"/);
+    });
+
+    it('labels the submitted and reported Polar DP phase as segmentation', () => {
+        const record: JobStatusRecord = {
+            ...running,
+            settings: {
+                file_path: 'stack.tif', output_file: 'masks.tif', model_type: 'polar_dp',
+                predictor_type: 'ImagePredictor', overlay_annotation_points: false,
+                keep_centerline_component: false, max_prompt_gap: null, repair_inconsistent_frames: false,
+                keep_unrepaired: false, input_window: null,
+            },
+        };
+        const pending = markup(null, { isRunning: true, jobObservation: { kind: 'pending', model: 'polar_dp' } });
+        const active = markup(null, { jobObservation: { kind: 'status', record } });
+        const lost = markup(null, { jobObservation: { kind: 'missing', lastRecord: record } });
+        const failed = markup(null, { jobObservation: { kind: 'status', record: { ...record, status: 'error' } } });
+        for (const html of [pending, active, lost, failed]) {
+            expect(html).toContain('aria-label="Segmentation"');
+            expect(html).not.toContain('Inference');
+        }
+        expect(active).toContain('Running — Segmentation');
+        expect(failed).toContain('Failed during Segmentation');
+        const error = 'Inference: frame unavailable';
+        expect(jobFailureMessage({ ...record, error })).toBe('Segmentation: frame unavailable');
+        expect(jobFailureMessage({ ...running, error })).toBe(error);
     });
 
     it('requires a terminal response rather than treating 100 percent as completion', () => {
