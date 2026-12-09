@@ -85,6 +85,12 @@ Downloads become available after the checkpoint is finalized, and failed
 downloads can be retried. See the [download status contract](backend/docs/checkpoints.md#download-status)
 for API and restart behavior.
 
+### Input preview
+
+The panel above Progress shows frame 0 of the selected TIFF stack or frame
+directory in every segmentation mode. Selecting a different input replaces the
+preview. In video box mode, draw or adjust the rectangle directly on that frame.
+
 ### Input window
 
 **Restrict Input Window** is optional and off by default. It applies to both predictors

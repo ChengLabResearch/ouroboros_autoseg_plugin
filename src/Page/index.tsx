@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import styles from '../assets/styles.module.css';
-import BoxEditor from '../components/BoxEditor';
+import FramePreview from '../components/FramePreview';
 import { usePrompt } from './usePrompt';
 import OptionsPanel from '../components/OptionsPanel';
 import { lastSettings, rememberSettings } from '../processSettings';
@@ -233,12 +233,11 @@ export default function SAM3Page() {
     return (
         <div className={styles.pageLayout}>
             <div className={styles.centerArea}>
-                {prompt.boxMode && (
-                    <div className={styles.previewArea}>
-                        <BoxEditor key={prompt.path} path={prompt.path} box={prompt.box} size={prompt.size}
-                            onBox={prompt.setBox} onReady={prompt.setSize} disabled={run} />
-                    </div>
-                )}
+                <div className={styles.previewArea}>
+                    <FramePreview key={prompt.path} path={prompt.path} connected={connected}
+                        boxMode={prompt.boxMode} box={prompt.box} size={prompt.size}
+                        onBox={prompt.setBox} onReady={prompt.setSize} disabled={run} />
+                </div>
                 <div className={styles.progressArea}>
                     <ProgressPanel
                         jobObservation={jobObservation}

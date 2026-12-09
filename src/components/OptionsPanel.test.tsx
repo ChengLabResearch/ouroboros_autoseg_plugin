@@ -235,13 +235,13 @@ describe('prompt mode', () => {
     });
 });
 
-it('shares the decoded frame and rectangle with Run and clears both on a new input', () => {
+it('reuses the decoded frame across prompt modes and clears it with the rectangle on a new input', () => {
     const panel = form();
+    panel.prompt().setSize({ width: 160, height: 160 });
+    panel.render();
     panel.change('ImagePredictor', 'VideoPredictor');
     panel.change('prompt-mode', 'box');
     const box = { left: 20, top: 11, right: 70, bottom: 52 };
-    panel.prompt().setSize({ width: 160, height: 160 });
-    panel.render();
     expect(panel.control('Run Segmentation').disabled).toBe(true);
     panel.prompt().setBox(box);
     panel.render();
@@ -250,6 +250,12 @@ it('shares the decoded frame and rectangle with Run and clears both on a new inp
     expect(panel.onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({
         prompt_mode: 'box', box_prompt: { ...box, frame_index: 0 },
     }));
+    const submitted = panel.onSubmit.mock.lastCall![0];
+    panel.change('model', 'polar_dp');
+    panel.prompt().restore(submitted);
+    panel.render();
+    expect(panel.prompt()).toMatchObject({ size: { width: 160, height: 160 }, box });
+    expect(panel.control('Run Segmentation').disabled).toBe(false);
     panel.change('Drag file here...', '/next.tif');
     expect(panel.prompt()).toMatchObject({ path: '/next.tif', box: null, size: null });
     expect(panel.control('Run Segmentation').disabled).toBe(true);
