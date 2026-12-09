@@ -1,5 +1,6 @@
 services:
   our_autoseg:
+    platform: ${DOCKER_DEFAULT_PLATFORM:-}
     image: ${OUROBOROS_DEV_BACKEND_IMAGE:-}
     build:
       context: .
