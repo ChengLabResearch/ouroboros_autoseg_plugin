@@ -1,11 +1,12 @@
 services:
   our_autoseg:
+    image: ${OUROBOROS_DEV_BACKEND_IMAGE:-}
     build:
       context: .
       target: cuda-runtime
-      args:
-        CANDLE_FEATURES: cuda,cudnn
-        CUDA_COMPUTE_CAP: 75
+      labels:
+        io.ouroboros.build.fingerprint: "${OUROBOROS_DEV_BUILD_FINGERPRINT:-}"
+        io.ouroboros.build.variant: cuda
     ports:
       - "8686:8686"
     volumes:

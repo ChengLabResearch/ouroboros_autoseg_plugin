@@ -1,6 +1,12 @@
 services:
   our_autoseg:
-    build: .
+    image: ${OUROBOROS_DEV_BACKEND_IMAGE:-}
+    build:
+      context: .
+      target: runtime
+      labels:
+        io.ouroboros.build.fingerprint: "${OUROBOROS_DEV_BUILD_FINGERPRINT:-}"
+        io.ouroboros.build.variant: cpu
     ports:
       - "8686:8686"
     volumes:
