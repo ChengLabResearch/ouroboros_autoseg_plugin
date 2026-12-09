@@ -45,8 +45,8 @@ checkpoint is downloaded and loaded.
 
 | Selector value | Display label | Checkpoint source | Stored checkpoint | Token required | Prompt support |
 | --- | --- | --- | --- | --- | --- |
-| `sam3` | SAM3 | Hugging Face `facebook/sam3`, file `sam3.pt` | `/ouroboros-volume/persist/auto-segmentation/chkpts/sam3.pt` | Yes | Image points, video points |
-| `medical_sam3` | Medical SAM3 | Hugging Face `ChongCong/Medical-SAM3`, file `checkpoint_3D.pt` at revision `716c9e1fb70edbdbbe65526b781e3a60f382d6cc` | `/ouroboros-volume/persist/auto-segmentation/chkpts/medical_sam3.pt` | No | Image points, video points |
+| `sam3` | SAM3 | Hugging Face `facebook/sam3`, file `sam3.pt` | `/ouroboros-volume/persist/auto-segmentation/chkpts/sam3.pt` | Yes | Trace, Text, Text + Points, video box |
+| `medical_sam3` | Medical SAM3 | Hugging Face `ChongCong/Medical-SAM3`, file `checkpoint_3D.pt` at revision `716c9e1fb70edbdbbe65526b781e3a60f382d6cc` | `/ouroboros-volume/persist/auto-segmentation/chkpts/medical_sam3.pt` | No | Trace, Text, Text + Points, video box |
 
 These paths are inside the backend container. Downloaded checkpoints are reused
 across sessions when Ouroboros preserves the volume's `persist` directory.
@@ -91,6 +91,16 @@ The panel above Progress shows frame 0 of the selected TIFF stack or frame
 directory in every segmentation mode. Selecting a different input replaces the
 preview. In video box mode, draw or adjust the rectangle directly on that frame.
 
+### Text concepts and video labels
+
+Choose **Text** or **Text + Points** for either SAM3 checkpoint and enter a concept such as “posterior salivary duct.” The counter uses the backend’s bundled CLIP tokenizer. A concept can contain up to 30 tokens, leaving room for the model’s start and end tokens. Each job records the submitted wording in its prompt JSON and log.
+
+**Text** applies the concept independently to each image or seeds a video on frame 0. **Text + Points** also supplies the embedded trace as detector geometry. Image jobs use the interpolated point on each frame. Video jobs apply the concept at frame 0 and on subsequent trace-prompt frames, including requested gap fills. If annotations start later, the first frame receives text alone. Later trace prompts refine the object ID Candle registered for that trace. Other seed detections retain their own track IDs. Select Text for a stack without embedded annotations. Box is a separate video prompt mode.
+
+The video mask TIFF identifies tracked objects. Background is 0 and each foreground value is the Candle object ID plus one, so a track retains its value when other tracks disappear or reappear. Where the returned masks overlap after resampling, values above 0.5 count as foreground and the larger mask value wins, with ties going to the lower object ID. A single-object video normally contains values 0 and 1. Image prediction continues to select the highest-scoring query per frame and writes a binary 0/255 mask.
+
+In a video mask, centre-line cleanup keeps the trace-selected connected component of one label. Dropout repair copies that label from an accepted anchor. Frames between different anchor identities remain flagged. The annotation overlay is diagnostic and draws markers over the mask values.
+
 ### Input window
 
 **Restrict Input Window** is optional and off by default. It applies to both predictors
@@ -127,7 +137,7 @@ pass's recovery of anchors using future frames, even when repair is disabled.
 On each prompted frame, the latest accepted window is translated towards the
 interpolated trace point without changing its dimensions, including after a
 flag. Translation is limited at image edges to keep the same-sized window
-inside the image. Image prediction prompts every frame, so every frame after
+inside the image. Trace-guided image prediction prompts every frame, so every frame after
 startup uses this recentering rule. The component-derived window, rather than
 the unrestricted input that produced the first accepted component, is the
 basis for subsequent holds and recentering.
@@ -219,8 +229,7 @@ the undilated estimate's area** is the estimate substituted. There is no extra
 overlap/agreement gate. This preserves observed detail while filling dropouts.
 Actions are `kept` when there is no pixel change beyond component selection,
 `clipped` when repair removes foreground, and `replaced` when it substitutes
-the estimate. Clipping retains original foreground values; substituted
-estimates use 0/255.
+the estimate. Clipping retains the original foreground values. Replacement pixels use 255 for an image mask or the accepted anchor’s object label for a video mask. A flagged video frame keeps its selected component if its anchors have different labels or the observed component belongs to another object.
 
 Frames without any trace remain empty and flagged. If every frame is flagged,
 there is no accepted anchor: selected components remain unchanged with action

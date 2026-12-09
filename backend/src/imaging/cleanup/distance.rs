@@ -88,6 +88,7 @@ mod tests {
         for (width, height) in [(1, 5), (5, 1), (2, 3), (3, 2), (3, 3)] {
             for bits in 0..(1usize << (width * height)) {
                 let mask = FrameMask {
+                    encoding: Default::default(),
                     width,
                     height,
                     pixels: (0..width * height)
@@ -120,6 +121,7 @@ mod tests {
             }
         }
         let mut mask = FrameMask {
+            encoding: Default::default(),
             width: 300,
             height: 1,
             pixels: vec![0; 300],

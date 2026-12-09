@@ -20,6 +20,7 @@ cudnn = [
 ]
 
 [dependencies]
+tokenizers = { version = "=0.22.2", default-features = false, features = ["onig"] }
 async-trait = "=0.1.77"
 # Candle from the den-sq fork, at the same commit candle-sam3 pins, so both use one set of Candle types.
 candle-core = { git = "https://github.com/den-sq/candle", rev = "9af0337b7784d638c14f3234b0ebca0971768207" }

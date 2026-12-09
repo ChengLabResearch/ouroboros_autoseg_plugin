@@ -15,20 +15,21 @@ pub enum VideoFramePrompt {
         points: Vec<PointPrompt>,
     },
     FirstFrameBox(Arc<PixelBounds>),
+    TextSeed,
 }
 
 impl VideoFramePrompt {
     pub fn frame_index(&self) -> usize {
         match self {
             Self::Points { frame_index, .. } => *frame_index,
-            Self::FirstFrameBox(_) => 0,
+            Self::FirstFrameBox(_) | Self::TextSeed => 0,
         }
     }
 
     pub fn points(&self) -> &[PointPrompt] {
         match self {
             Self::Points { points, .. } => points,
-            Self::FirstFrameBox(_) => &[],
+            Self::FirstFrameBox(_) | Self::TextSeed => &[],
         }
     }
 }

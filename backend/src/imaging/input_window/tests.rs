@@ -31,6 +31,7 @@ fn disc(x: usize, radius: usize) -> FrameMask {
         })
         .collect();
     FrameMask {
+        encoding: Default::default(),
         width: 128,
         height: 128,
         pixels,
@@ -52,6 +53,7 @@ fn image(mask: &FrameMask) -> ImageFrame {
 
 fn flood() -> FrameMask {
     FrameMask {
+        encoding: Default::default(),
         width: 128,
         height: 128,
         pixels: vec![255; 128 * 128],
@@ -357,6 +359,7 @@ fn background_median_excludes_previous_foreground_per_channel() {
         pixels: vec![10, 20, 30, 20, 30, 40, 200, 210, 220, 240, 250, 255],
     };
     let previous = FrameMask {
+        encoding: Default::default(),
         width: 4,
         height: 1,
         pixels: vec![0, 0, 255, 255],

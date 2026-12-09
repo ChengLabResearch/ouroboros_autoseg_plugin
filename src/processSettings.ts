@@ -1,6 +1,8 @@
 export type PixelBox = { left: number; top: number; right: number; bottom: number };
 export type BoxPrompt = PixelBox & { frame_index: 0 };
 
+export type PromptMode = 'trace' | 'box' | 'text' | 'text_points';
+
 export type ProcessSettings = {
     file_path: string;
     output_file: string;
@@ -12,7 +14,11 @@ export type ProcessSettings = {
     repair_inconsistent_frames: boolean;
     keep_unrepaired: boolean;
     input_window: { margin: number; max_growth: number; window_size: number | null } | null;
-} & ({ prompt_mode?: 'trace'; box_prompt?: null } | { prompt_mode: 'box'; box_prompt: BoxPrompt });
+} & (
+    | { prompt_mode?: 'trace'; box_prompt?: null; prompt_text?: never }
+    | { prompt_mode: 'box'; box_prompt: BoxPrompt; prompt_text?: never }
+    | { prompt_mode: 'text' | 'text_points'; prompt_text: string; box_prompt?: null }
+);
 
 const storageKey = 'ouroboros.autoseg.lastSettings';
 

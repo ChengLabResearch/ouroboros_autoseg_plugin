@@ -1616,6 +1616,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 1.0.56",
+ "tokenizers",
  "tokio",
  "toml",
  "tower-http",

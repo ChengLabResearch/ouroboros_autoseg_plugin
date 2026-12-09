@@ -5,6 +5,7 @@ pub mod candle_sam3_helpers;
 pub mod image;
 pub mod polar_dp;
 pub mod registry;
+pub mod text;
 pub mod video;
 
 /// Raw model masks and the preprocessing decisions that produced them.

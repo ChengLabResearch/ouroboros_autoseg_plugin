@@ -3,7 +3,8 @@ import HelpRow from './HelpRow';
 import styles from '../assets/styles.module.css';
 
 import type { usePrompt } from '../Page/usePrompt';
-import type { ProcessSettings } from '../processSettings';
+import { BACKEND_URL } from '../config';
+import type { ProcessSettings, PromptMode } from '../processSettings';
 
 type Props = {
     onSubmit: (settings: ProcessSettings) => void;
@@ -13,8 +14,30 @@ type Props = {
 };
 
 export default function OptionsPanel({ onSubmit, isRunning, initial, prompt }: Props) {
-    const { path: fp, model, predictor, mode, box, size: previewSize, boxMode, selectInput } = prompt;
+    const { path: fp, model, predictor, mode, concept, box, size: previewSize, boxMode, selectInput } = prompt;
     const [outFp, setOutFp] = useState(initial?.output_file ?? '');
+    const textMode = mode === 'text' || mode === 'text_points';
+    const usesTrace = mode === 'trace' || mode === 'text_points';
+    const [budget, setBudget] = useState<{ concept: string; remaining: number | null } | null>(null);
+    useEffect(() => {
+        if (!textMode || !concept.trim()) return;
+        const controller = new AbortController();
+        const timer = setTimeout(async () => {
+            try {
+                const response = await fetch(`${BACKEND_URL}/prompt-tokens`, {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ prompt_text: concept }), signal: controller.signal,
+                });
+                if (!response.ok) throw new Error('Token count unavailable');
+                const { limit, tokens }: { limit: number; tokens: number } = await response.json();
+                if (!controller.signal.aborted) setBudget({ concept, remaining: limit - tokens });
+            } catch {
+                if (!controller.signal.aborted) setBudget({ concept, remaining: null });
+            }
+        }, 180);
+        return () => { clearTimeout(timer); controller.abort(); };
+    }, [concept, textMode]);
+    const remaining = budget?.concept === concept ? budget.remaining : undefined;
     const polar = model === 'polar_dp';
     const polarReason = polar ? 'Polar DP uses a trace point on every frame. The nearest frame edge sets the search radius.' : undefined;
     const [overlayAnnotationPoints, setOverlayAnnotationPoints] = useState(initial?.overlay_annotation_points ?? false);
@@ -295,7 +318,8 @@ export default function OptionsPanel({ onSubmit, isRunning, initial, prompt }: P
         (Number.isSafeInteger(sizeValue) && sizeValue > 0));
     const useInputWindow = inputWindowEnabled && !polar;
     const validInputWindow = validWindowMargin && validWindowGrowth && validWindowSize;
-    const canRun = !isRunning && fp && outFp && (boxMode ? validBox : !videoPredictor || validPromptGap) &&
+    const canRun = !isRunning && fp && outFp && (!boxMode || validBox) && (!usesTrace || !videoPredictor || validPromptGap) &&
+        (!textMode || (concept.trim().length > 0 && (remaining == null || remaining >= 0))) &&
         (!useInputWindow || validInputWindow);
 
     return (
@@ -314,7 +338,7 @@ export default function OptionsPanel({ onSubmit, isRunning, initial, prompt }: P
                             predictor_type: predictor,
                             overlay_annotation_points: overlayAnnotationPoints,
                             keep_centerline_component: keepCenterlineComponent,
-                            max_prompt_gap: videoPredictor && !boxMode && maxPromptGap !== '' ? gapValue : null,
+                            max_prompt_gap: videoPredictor && usesTrace && maxPromptGap !== '' ? gapValue : null,
                             input_window: useInputWindow ? {
                                 margin: marginValue,
                                 max_growth: growthValue,
@@ -322,7 +346,9 @@ export default function OptionsPanel({ onSubmit, isRunning, initial, prompt }: P
                             } : null,
                             repair_inconsistent_frames: repairFramesEnabled,
                             keep_unrepaired: keepUnrepaired,
-                            ...(boxMode && box ? { prompt_mode: 'box', box_prompt: { ...box, frame_index: 0 } } as const : { prompt_mode: undefined }),
+                            ...(textMode ? { prompt_mode: mode, prompt_text: concept }
+                                : boxMode && box ? { prompt_mode: 'box', box_prompt: { ...box, frame_index: 0 } } as const
+                                : { prompt_mode: undefined }),
                         })} 
                         disabled={!canRun}
                         title="Run Segmentation"
@@ -377,12 +403,25 @@ export default function OptionsPanel({ onSubmit, isRunning, initial, prompt }: P
 
                     <HelpRow id="prompt-mode" disabledReason={polarReason} label="Prompt mode">
                         <select className={styles.select} value={mode} disabled={isRunning || polar}
-                            onChange={e => prompt.selectMode(e.target.value === 'box' ? 'box' : 'trace')}>
+                            onChange={e => prompt.selectMode(e.target.value as PromptMode)}>
                             <option value="trace">Trace points</option>
+                            <option value="text">Text</option>
+                            <option value="text_points">Text + Points</option>
                             <option value="box" disabled={!videoPredictor}>Box{videoPredictor ? '' : ' (video only)'}</option>
                         </select>
                     </HelpRow>
-                    {(polar || (videoPredictor && !boxMode)) && <>
+                    {textMode && <>
+                        <HelpRow id="prompt-text" label="Concept">
+                            <input className={styles.input} value={concept} placeholder="posterior salivary duct"
+                                onChange={e => prompt.setConcept(e.target.value)} aria-describedby="prompt-budget"
+                                aria-invalid={remaining != null && remaining < 0} />
+                        </HelpRow>
+                        <p id="prompt-budget" aria-live="polite">{!concept.trim() ? 'Enter a concept.'
+                            : remaining === undefined ? 'Counting tokens…'
+                            : remaining === null ? 'Token count unavailable. The backend checks the limit at submission.'
+                            : remaining < 0 ? `${-remaining} tokens over the limit` : `${remaining} tokens remaining`}</p>
+                    </>}
+                    {(polar || (videoPredictor && usesTrace)) && <>
                         <HelpRow id="max-prompt-gap" disabledReason={polarReason} label="Max Prompt Gap (slices)">
                             <input
                                 className={styles.input}

@@ -18,6 +18,7 @@ pub fn router(state: AppState) -> Router {
         .route("/model-status", get(models::model_status))
         .route("/download-model", post(models::download_model))
         .route("/box-preview", post(preview::box_preview))
+        .route("/prompt-tokens", post(jobs::prompt_tokens))
         .route("/process-stack", post(jobs::process_stack))
         .route("/status/:job_id", get(jobs::status))
         .route("/latest-job", get(jobs::latest_job))

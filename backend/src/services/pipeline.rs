@@ -55,7 +55,7 @@ pub struct PreparedPipelineInput {
     pub volume: VolumeInput,
     /// Sole trace geometry for per-frame component selection in both cleanup steps.
     pub annotation_points: Arc<[AnnotationPoint]>,
-    /// The sole prepared prompt list consumed by inference and prompt overlays.
+    /// Prepared spatial prompts shared by inference and overlays. The submitted concept applies stack-wide.
     pub prompts: Arc<[VideoFramePrompt]>,
     pub staged_frames: Vec<PreparedFrame>,
 }
@@ -124,7 +124,13 @@ pub async fn prepare(
     .await?;
     let mut volume = inspect_volume(&plan.volume_source).await?;
     let frames = read_volume_frames(&plan.volume_source).await?;
-    let mut annotation_points = volume.annotation_points.take().unwrap_or_else(|| {
+    let annotations = volume.annotation_points.take();
+    if matches!(request.prompt, PromptSelection::TextPoints(_))
+        && annotations.as_ref().is_none_or(Vec::is_empty)
+    {
+        return Err(AppError::bad_request("Text + Points requires embedded trace annotations. Select Text for an unannotated stack."));
+    }
+    let mut annotation_points = annotations.unwrap_or_else(|| {
         default_annotations(
             VolumeShape {
                 frames: volume.geometry.frames,
@@ -134,7 +140,12 @@ pub async fn prepare(
             state.config().fallback_annotation_interval,
         )
     });
-    if request.predictor_type == "VideoPredictor" && request.prompt == PromptSelection::Trace {
+    if request.predictor_type == "VideoPredictor"
+        && matches!(
+            request.prompt,
+            PromptSelection::Trace | PromptSelection::TextPoints(_)
+        )
+    {
         let added_prompts = fill_prompt_gaps(
             &mut annotation_points,
             volume.geometry.frames,
@@ -154,11 +165,19 @@ pub async fn prepare(
             }
             vec![VideoFramePrompt::FirstFrameBox(bounds.clone())]
         }
-        (PromptSelection::Trace, "ImagePredictor") => {
+        (PromptSelection::Text(_), "VideoPredictor") => vec![VideoFramePrompt::TextSeed],
+        (PromptSelection::Text(_), "ImagePredictor") => Vec::new(),
+        (PromptSelection::Trace | PromptSelection::TextPoints(_), "ImagePredictor") => {
             annotation_samples_for_image(&annotation_points, frames.len())
         }
-        (PromptSelection::Trace, "VideoPredictor") => {
-            annotation_samples_for_video(&annotation_points, frames.len())
+        (PromptSelection::Trace | PromptSelection::TextPoints(_), "VideoPredictor") => {
+            let mut frames = annotation_samples_for_video(&annotation_points, frames.len());
+            if matches!(request.prompt, PromptSelection::TextPoints(_))
+                && frames.first().is_none_or(|p| p.frame_index() != 0)
+            {
+                frames.insert(0, VideoFramePrompt::TextSeed);
+            }
+            frames
         }
         _ => unreachable!("validated by ProcessRequest::validate"),
     };
@@ -248,8 +267,26 @@ async fn run_prepared(
         })
         .transpose()?;
     let mut output = match request.predictor_type.as_str() {
-        "ImagePredictor" => run_image_predictor(handle, prepared, input_window, progress).await?,
-        "VideoPredictor" => run_video_predictor(handle, prepared, input_window, progress).await?,
+        "ImagePredictor" => {
+            run_image_predictor(
+                handle,
+                prepared,
+                request.prompt.concept(),
+                input_window,
+                progress,
+            )
+            .await?
+        }
+        "VideoPredictor" => {
+            run_video_predictor(
+                handle,
+                prepared,
+                request.prompt.concept(),
+                input_window,
+                progress,
+            )
+            .await?
+        }
         _ => unreachable!("validated by ProcessRequest::validate"),
     };
 
@@ -511,12 +548,11 @@ fn inference_device() -> Result<candle_core::Device, AppError> {
 async fn run_image_predictor(
     handle: &Arc<Sam3ModelHandle>,
     prepared: &PreparedPipelineInput,
+    concept: Option<&Arc<str>>,
     input_window: Option<SharedInputWindow>,
     progress: &ProgressSender,
 ) -> Result<SegmentationOutput, AppError> {
-    let segmenter = CandleSam3ImageSegmenter {
-        handle: handle.clone(),
-    };
+    let segmenter = CandleSam3ImageSegmenter::new(handle.clone(), concept.map(AsRef::as_ref))?;
     segment_image_frames(
         ImageMethod::Model(&segmenter),
         prepared,
@@ -601,11 +637,13 @@ async fn segment_image_frames(
 async fn run_video_predictor(
     handle: &Arc<Sam3ModelHandle>,
     prepared: &PreparedPipelineInput,
+    concept: Option<&Arc<str>>,
     input_window: Option<SharedInputWindow>,
     progress: &ProgressSender,
 ) -> Result<SegmentationOutput, AppError> {
     let segmenter = CandleSam3VideoSegmenter {
         handle: handle.clone(),
+        concept: concept.cloned(),
     };
     let sender = progress.clone();
     let callback: FrameProgressCallback = Arc::new(move |frame, total| {
