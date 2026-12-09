@@ -13,11 +13,11 @@
 }
 .centerArea {
     grid-column: 1 / 2;
-    display: flex;
-    flex-direction: column;
+    display: grid;
+    grid-template-rows: minmax(0, 11fr) minmax(0, 9fr);
     gap: 1rem;
+    min-width: 0;
     min-height: 0;
-    overflow: hidden;
 }
 .rightSidebar {
     grid-column: 2 / 3;
@@ -32,11 +32,11 @@
     background-color: var(--panel-background);
     border-radius: 1.25rem;
     padding: 0 1rem;
-    max-height: 60%;
+    min-height: 0;
     overflow-y: auto;
 }
 .progressArea {
-    flex: 1;
+    container-type: inline-size;
     min-height: 0;
     overflow: hidden;
 }
@@ -248,7 +248,13 @@
 
 /* ProgressPanel Specific */
 .progressContent {
-    padding: 0.5rem 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    align-content: start;
+    align-items: start;
+    gap: 0.75rem;
+    padding: 0.5rem 1rem;
+    min-height: 0;
     overflow-y: auto;
     flex: 1;
 }
@@ -258,8 +264,7 @@
 .progressBarFill { height: 100%; background: var(--option-highlight-color); transition: width 0.3s ease-out; }
 .taskSummary,
 .taskProgressItem {
-    margin: 0.65rem 1rem;
-    width: calc(100% - 2rem);
+    margin: 0 0 0.5rem;
     color: var(--primary-text);
 }
 .taskSummary,
@@ -274,7 +279,7 @@
     justify-content: space-between;
 }
 .taskDetail {
-    margin: 0.2rem 1rem;
+    margin: 0.2rem 0;
     font-size: 0.8rem;
     color: var(--panel-header-text);
 }
@@ -296,9 +301,7 @@
 }
 .backendStatusBlock {
     box-sizing: border-box;
-    width: calc(100% - 2rem);
-    margin: 0.5rem 1rem;
-    padding: 0.75rem;
+    padding: 0.5rem 0.75rem;
     border: 1px solid var(--light-background);
     border-radius: 0.4rem;
     color: var(--primary-text);
@@ -317,7 +320,7 @@
     border-bottom: 1px solid var(--light-background);
 }
 .errorStack {
-    margin: 0.25rem 1rem 0.5rem 1rem;
+    margin: 0 0 0.5rem;
 }
 .backendSteps {
     margin: 0.5rem 0 0;
@@ -328,6 +331,28 @@
 .backendSteps dd {
     margin: 0;
     text-align: right;
+}
+
+/* With a narrow host workspace, keep each phase and its bar on one line. */
+@container (max-width: 32rem) {
+    .progressContent {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0.375rem;
+        padding: 0 0.75rem 0.25rem;
+        line-height: 1.25;
+    }
+    .progressArea .headerTitle { font-size: 1.75rem; line-height: 1.2; }
+    .backendStatusBlock { padding: 0.25rem 0.5rem; }
+    .backendStatusHeader { padding-bottom: 0.2rem; }
+    .backendSteps { margin-top: 0.25rem; }
+    .backendSteps > div + div { margin-top: 0.15rem; }
+    .taskSummary, .taskProgressItem { margin: 0.2rem 0; }
+    .taskProgressItem {
+        display: grid;
+        grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+        align-items: center;
+        gap: 0.75rem;
+    }
 }
 
 .scrollContent {
