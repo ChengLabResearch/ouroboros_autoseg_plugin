@@ -263,7 +263,7 @@ it('links every expanded option to its tooltip and keeps validation inline', () 
     const html = panel.html();
     for (const [id, phrase] of Object.entries({
         'input-file': 'straightened TIFF', 'output-file': 'output segmentation mask',
-        predictor: 'tracks the structure', model: 'Choose the checkpoint', 'prompt-mode': 'rectangle on frame 0',
+        predictor: 'tracks the structure', model: 'Choose a segmentation method', 'prompt-mode': 'rectangle on frame 0',
         'max-prompt-gap': 'interpolated prompts', 'input-window': 'window following the accepted component',
         'input-window-margin': '8 px', 'input-window-growth': '5 px', 'input-window-size': 'unrestricted input',
         'keep-centerline-component': 'connected region', 'repair-inconsistent-frames': 'suspect masks',
@@ -275,4 +275,27 @@ it('links every expanded option to its tooltip and keeps validation inline', () 
     expect(html).not.toMatch(/<p\b/);
     panel.change('input-window-margin', '-1');
     expect(panel.html()).toContain('<p role="alert">');
+});
+
+it('switches from a video box to checkpoint-free per-frame trace segmentation', () => {
+    const panel = form();
+    panel.change('predictor', 'VideoPredictor');
+    panel.change('max-prompt-gap', '8');
+    panel.change('prompt-mode', 'box');
+    panel.change('input-window', true);
+    panel.change('input-window-margin', '-1');
+    panel.change('model', 'polar_dp');
+    for (const id of ['predictor', 'prompt-mode', 'max-prompt-gap', 'input-window']) {
+        expect(panel.control(id).disabled).toBe(true);
+    }
+    expect(panel.prompt().boxMode).toBe(false);
+    expect(panel.control('Run Segmentation').disabled).toBe(false);
+    panel.change('repair-inconsistent-frames', true);
+    panel.change('draw-prompts', true);
+    panel.control('Run Segmentation').onClick?.();
+    expect(panel.onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({
+        model_type: 'polar_dp', predictor_type: 'ImagePredictor', prompt_mode: undefined,
+        input_window: null, max_prompt_gap: null, repair_inconsistent_frames: true,
+        overlay_annotation_points: true,
+    }));
 });

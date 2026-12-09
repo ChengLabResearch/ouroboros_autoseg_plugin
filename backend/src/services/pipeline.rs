@@ -30,6 +30,7 @@ use crate::{
     inference::{
         candle_sam3::{load_sam3_handle, CandleSam3ImageSegmenter, CandleSam3VideoSegmenter},
         image::{FrameMask, ImageSegmenter},
+        polar_dp,
         video::{FrameProgressCallback, VideoFramePrompt, VideoSegmenter},
         SegmentationOutput,
     },
@@ -192,6 +193,19 @@ pub async fn run(
 ) -> Result<(), AppError> {
     request.validate()?;
 
+    if request.model_type == polar_dp::METHOD {
+        let prepared = prepare(state, request).await?;
+        report_phase(progress, JobPhase::Inference);
+        tracing::info!(method = polar_dp::METHOD, settings = %polar_dp::settings(), "Starting CPU segmentation");
+        let mut output = segment_image_frames(
+            ImageMethod::Polar(polar_dp::PolarDp::default()),
+            &prepared,
+            None,
+            progress,
+        )
+        .await?;
+        return save_masks(state, &prepared, request, &mut output.masks, None, progress).await;
+    }
     let handle = model_handle_for_request(state, &request.model_type).await?;
 
     let prepared = prepare(state, request).await?;
@@ -378,9 +392,17 @@ async fn save_masks(
         )
         .await?;
     }
+    let prompt_json = if request.model_type == polar_dp::METHOD {
+        let mut metadata = serde_json::to_value(&request.prompt)?;
+        metadata["method"] = polar_dp::METHOD.into();
+        metadata["settings"] = polar_dp::settings();
+        serde_json::to_vec_pretty(&metadata)?
+    } else {
+        serde_json::to_vec_pretty(&request.prompt)?
+    };
     tokio::fs::write(
         prompt_metadata_path(&prepared.plan.volume_output),
-        serde_json::to_vec_pretty(&request.prompt)?,
+        prompt_json,
     )
     .await?;
     volume::copy_to_host(
@@ -495,11 +517,22 @@ async fn run_image_predictor(
     let segmenter = CandleSam3ImageSegmenter {
         handle: handle.clone(),
     };
-    segment_image_frames(&segmenter, prepared, input_window, progress).await
+    segment_image_frames(
+        ImageMethod::Model(&segmenter),
+        prepared,
+        input_window,
+        progress,
+    )
+    .await
+}
+
+enum ImageMethod<'a> {
+    Model(&'a dyn ImageSegmenter),
+    Polar(polar_dp::PolarDp),
 }
 
 async fn segment_image_frames(
-    segmenter: &impl ImageSegmenter,
+    mut method: ImageMethod<'_>,
     prepared: &PreparedPipelineInput,
     input_window: Option<SharedInputWindow>,
     progress: &ProgressSender,
@@ -526,7 +559,10 @@ async fn segment_image_frames(
         } else {
             &staged.frame
         };
-        let mask = Arc::new(segmenter.segment(frame, points).await?);
+        let mask = Arc::new(match &mut method {
+            ImageMethod::Model(model) => model.segment(frame, points).await?,
+            ImageMethod::Polar(polar) => polar.segment(i, frame, points).await?,
+        });
         if let Some(controller) = &input_window {
             controller
                 .lock()

@@ -4,6 +4,7 @@ import type { PixelBox, ProcessSettings } from '../processSettings';
 
 type Prompt = {
     path: string;
+    model: string;
     predictor: string;
     mode: 'trace' | 'box';
     box: PixelBox | null;
@@ -13,6 +14,7 @@ type Prompt = {
 function initialPrompt(settings?: ProcessSettings): Prompt {
     return {
         path: settings?.file_path ?? '',
+        model: settings?.model_type ?? 'sam3',
         predictor: settings?.predictor_type ?? 'ImagePredictor',
         mode: settings?.prompt_mode ?? 'trace',
         box: settings?.box_prompt ?? null,
@@ -31,6 +33,9 @@ export function usePrompt(initial?: ProcessSettings) {
         boxMode: state.mode === 'box' && state.predictor === 'VideoPredictor',
         restore,
         selectInput,
+        selectModel: (model: string) => setState(current => model === 'polar_dp'
+            ? { ...current, model, predictor: 'ImagePredictor', mode: 'trace', size: null }
+            : { ...current, model }),
         selectPredictor: (predictor: string) => setState(current => ({ ...current, predictor, mode: 'trace', size: null })),
         selectMode: (mode: 'trace' | 'box') => setState(current => ({ ...current, mode, size: null })),
         setBox: (box: PixelBox | null) => setState(current => ({ ...current, box })),

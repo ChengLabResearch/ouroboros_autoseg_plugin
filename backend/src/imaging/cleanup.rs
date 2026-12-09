@@ -1,7 +1,7 @@
 use crate::{
     error::AppError,
     imaging::annotations::{interpolated_point_for_frame, AnnotationPoint},
-    inference::image::FrameMask,
+    inference::image::{FrameMask, PointPrompt},
 };
 
 mod distance;
@@ -89,7 +89,7 @@ fn apply_trace_component(
 /// The single owner of trace interpolation, seed recovery, and component selection.
 /// Its buffers are reused across frames; callers decide how to handle a missing seed.
 #[derive(Default)]
-struct TraceComponentSelector {
+pub(crate) struct TraceComponentSelector {
     reached: Vec<bool>,
     queue: Vec<usize>,
 }
@@ -127,8 +127,33 @@ impl TraceComponentSelector {
         annotation_points: &[AnnotationPoint],
         frame_index: usize,
     ) -> Result<TraceComponentSelection<'_>, AppError> {
+        self.select_point(
+            mask,
+            interpolated_point_for_frame(annotation_points, frame_index),
+        )
+    }
+
+    pub(crate) fn keep_at_point(
+        &mut self,
+        mask: &mut FrameMask,
+        point: PointPrompt,
+    ) -> Result<(), AppError> {
+        let selection = self.select_point(mask, Some(point))?;
+        apply_trace_component(
+            mask,
+            selection.seed_status,
+            selection.component.unwrap_or(&[]).iter().copied(),
+        );
+        Ok(())
+    }
+
+    fn select_point(
+        &mut self,
+        mask: &FrameMask,
+        point: Option<PointPrompt>,
+    ) -> Result<TraceComponentSelection<'_>, AppError> {
         validate_mask_geometry(mask)?;
-        let Some(point) = interpolated_point_for_frame(annotation_points, frame_index) else {
+        let Some(point) = point else {
             return Ok(TraceComponentSelection {
                 component: None,
                 seed_status: TraceSeedStatus::MissingTrace,
