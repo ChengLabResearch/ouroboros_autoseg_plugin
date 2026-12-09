@@ -285,6 +285,8 @@ To get started with developing a plugin:
 
 ### Backend Development Docker
 
+If Docker starts after `npm run dev`, the plugin waits for the daemon and then starts its backend automatically. The open plugin connects on its next status poll.
+
 `npm run dev-backend` uses backend dev compose files with:
 
 - Rust backend compose files selected by local hardware:

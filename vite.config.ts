@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react'
 import { viteStaticCopy } from 'vite-plugin-static-copy'
 import webfontDownload from 'vite-plugin-webfont-dl'
 // @ts-expect-error - Node builtin types are not configured in this repo's tsconfig.node.
-import { execSync } from 'child_process'
+import { execFileSync } from 'child_process'
 // @ts-expect-error - Node builtin types are not configured in this repo's tsconfig.node.
 import { existsSync, readFileSync } from 'fs'
 // @ts-expect-error - Node builtin types are not configured in this repo's tsconfig.node.
@@ -15,6 +15,7 @@ type ComposeService = {
 }
 
 type BuildSessionStatus = {
+	compose_file?: string
 	phase?: string
 	error?: string | null
 	session_id?: string | null
@@ -39,15 +40,6 @@ function asComposeService(value: unknown): ComposeService | null {
 	const state = typeof raw.state === 'string' ? raw.state : undefined
 	const State = typeof raw.State === 'string' ? raw.State : undefined
 	return { state, State }
-}
-
-function detectComposeFile(): string {
-	try {
-		execSync('nvidia-smi', { stdio: 'ignore' })
-		return 'compose.gpu.yml'
-	} catch {
-		return 'compose.yml'
-	}
 }
 
 function parseComposePsJson(raw: string): ComposeService[] {
@@ -80,8 +72,6 @@ function parseComposePsJson(raw: string): ComposeService[] {
 }
 
 function dockerStatusPlugin() {
-	const composeFile = detectComposeFile()
-	const composePath = `backend/${composeFile}`
 	const statusFile = join('.', '.docker-build-status.json')
 
 	function readBuildSessionStatus(): BuildSessionStatus | null {
@@ -101,17 +91,16 @@ function dockerStatusPlugin() {
 		const session = readBuildSessionStatus()
 		const sessionPhase = typeof session?.phase === 'string' ? session.phase : null
 
-		try {
-			const output = execSync(
-				`docker compose -f ${composePath} ps --all --format json our_autoseg`,
-				{ encoding: 'utf8' }
-			)
-			services = parseComposePsJson(output)
-		} catch (error: unknown) {
-			if (error instanceof Error) {
-				dockerError = error.message
-			} else {
-				dockerError = 'Docker query failed'
+		const waitingForDocker = sessionPhase === 'waiting-for-docker'
+		if (!waitingForDocker) {
+			try {
+				const composePath = join('backend', session?.compose_file ?? 'compose.yml')
+				const output = execFileSync('docker', [
+					'compose', '-f', composePath, 'ps', '--all', '--format', 'json', 'our_autoseg'
+				], { encoding: 'utf8' })
+				services = parseComposePsJson(output)
+			} catch (error: unknown) {
+				dockerError = error instanceof Error ? error.message : 'Docker query failed'
 			}
 		}
 
@@ -147,7 +136,9 @@ function dockerStatusPlugin() {
 
 		const payload = {
 			is_ready: isRunning,
-			initialization_steps: [
+			initialization_steps: waitingForDocker ? [
+				{ name: 'Waiting for Docker', status: 'pending' }
+			] : [
 				{ name: 'Docker Compose', status: composeStepStatus },
 				{ name: 'Container Startup', status: containerStepStatus }
 			],

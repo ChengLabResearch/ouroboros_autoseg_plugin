@@ -1,6 +1,6 @@
 const { upAll, downAll } = require('docker-compose')
 const { join } = require('path')
-const { execSync } = require('child_process')
+const { execFileSync } = require('child_process')
 const { createHash } = require('crypto')
 const { existsSync, readFileSync, readdirSync, statSync, writeFileSync } = require('fs')
 
@@ -75,13 +75,17 @@ function readPreviousStatus() {
 
 const dependencyHash = computeDependencyHash()
 const previousStatus = readPreviousStatus()
-const shouldBuild = previousStatus.dependency_hash !== dependencyHash
+// Older sessions recorded the current hash before Compose ran. Only a
+// successful start established that those inputs produced a usable image.
+const lastStartedHash = previousStatus.last_started_dependency_hash
+    ?? (previousStatus.ready_at ? previousStatus.dependency_hash : null)
+const shouldBuild = lastStartedHash !== dependencyHash
 
 const state = {
     session_id: sessionId,
     service: serviceName,
     compose_file: null,
-    dependency_hash: dependencyHash,
+    last_started_dependency_hash: lastStartedHash,
     rebuild_required: shouldBuild,
     phase: 'initializing',
     started_at: new Date().toISOString(),
@@ -101,7 +105,7 @@ function writeStatus(patch = {}) {
 
 function checkGpu() {
     try {
-        execSync('nvidia-smi', { stdio: 'ignore' })
+        execFileSync('nvidia-smi', { stdio: 'ignore' })
         return true
     } catch (e) {
         return false
@@ -113,49 +117,65 @@ const composeFile = hasGpu ? 'compose.gpu.dev.yml' : 'compose.dev.yml'
 state.compose_file = composeFile
 
 console.log(`Hardware Check: ${hasGpu ? 'NVIDIA GPU Detected ?' : 'No GPU Detected ?'}`)
-console.log(`Starting Docker Container using ${composeFile}...`)
-if (shouldBuild) {
-    console.log('Dependency change detected. Rebuilding image...')
-} else {
-    console.log('No dependency changes detected. Reusing existing image...')
-}
-writeStatus({ phase: shouldBuild ? 'building' : 'starting', error: null })
+const composeOptions = { cwd: containerFolder, config: composeFile, log: false }
+let retryTimer
+let retryDelay = 5000
 
-upAll({ 
-    cwd: containerFolder, 
-    config: composeFile, 
-    log: false, 
-    commandOptions: shouldBuild ? ['--build'] : []
-}).then(() => {
-    writeStatus({ phase: 'running', error: null, ready_at: new Date().toISOString() })
-}).catch((err) => {
-    writeStatus({ phase: 'error', error: String(err) })
-    console.error('Failed to start plugin docker environment.', err)
-})
+function composeError(error) {
+    return error.err?.trim() || error.message || String(error)
+}
+
+function startWhenDockerIsReady() {
+    try {
+        execFileSync('docker', ['info', '--format', '{{.ServerVersion}}'], { stdio: 'ignore', timeout: 5000 })
+    } catch {
+        if (state.phase !== 'waiting-for-docker') {
+            console.log('Waiting for Docker to start...')
+            writeStatus({ phase: 'waiting-for-docker' })
+        }
+        retryTimer = setTimeout(startWhenDockerIsReady, retryDelay)
+        retryDelay = Math.min(retryDelay * 2, 30000)
+        return
+    }
+
+    console.log(`Starting Docker container using ${composeFile}...`)
+    console.log(shouldBuild ? 'Building the backend image...' : 'Reusing the existing image...')
+    writeStatus({
+        phase: shouldBuild ? 'building' : 'starting',
+        last_started_dependency_hash: shouldBuild ? null : lastStartedHash
+    })
+    upAll({ ...composeOptions, commandOptions: shouldBuild ? ['--build'] : [] })
+        .then(() => {
+            writeStatus({
+                phase: 'running',
+                last_started_dependency_hash: dependencyHash,
+                ready_at: new Date().toISOString()
+            })
+        })
+        .catch((error) => {
+            writeStatus({ phase: 'error', error: composeError(error) })
+            console.error('Failed to start plugin docker environment.', error)
+        })
+}
 
 async function cleanup() {
+    clearTimeout(retryTimer)
+    if (state.phase === 'stopping') return
     try {
-        console.log('Shutting Down Docker Container')
-        writeStatus({ phase: 'stopping' })
-        await downAll({ 
-            cwd: containerFolder, 
-            config: composeFile,
-            log: false 
-        })
+        if (state.phase !== 'waiting-for-docker') {
+            console.log('Shutting down Docker container')
+            writeStatus({ phase: 'stopping' })
+            await downAll(composeOptions)
+        }
         writeStatus({ phase: 'stopped', stopped_at: new Date().toISOString() })
-    } catch (e) {
-        writeStatus({ phase: 'error', error: String(e) })
-        console.error(e)
+    } catch (error) {
+        writeStatus({ phase: 'error', error: composeError(error) })
+        console.error(error)
     }
     process.exit()
 }
 
-process.on('SIGINT', async () => {
-    try {
-        await cleanup()
-    } catch (e) {
-        console.error(e)
-    }
-})
-
+process.on('SIGINT', cleanup)
+process.on('SIGTERM', cleanup)
+startWhenDockerIsReady()
 setInterval(() => {}, 1000)
