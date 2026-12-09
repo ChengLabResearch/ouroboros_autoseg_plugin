@@ -293,21 +293,9 @@ To get started with developing a plugin:
 
 If Docker starts after `npm run dev`, the plugin waits for the daemon and then starts its backend automatically. The open plugin connects on its next status poll.
 
-`npm run dev-backend` uses backend dev compose files with:
+`npm run dev-backend` selects the CUDA runtime when `nvidia-smi` is available and the CPU runtime otherwise. It computes the same backend fingerprint as CI for the selected variant and Docker platform. When a local image carries the matching fingerprint and variant labels, Compose starts it directly by image ID. This also works after a WSL restart, in a fresh checkout, or with a CI image pulled by digest.
 
-- Rust backend compose files selected by local hardware:
-  - `backend/compose.dev.yml` when no NVIDIA GPU is detected
-  - `backend/compose.gpu.dev.yml` when `nvidia-smi` is available
-- conditional Docker rebuilds only when backend build inputs change:
-  - `backend/Dockerfile`
-  - `backend/Cargo.toml`
-  - `backend/Cargo.lock`
-  - `backend/about.toml`, `backend/about.hbs` and `backend/licenses`
-  - `backend/src`
-  - `backend/tests`
-  - backend compose files
-
-Frontend-only edits do not trigger a backend image rebuild. Rust backend edits do rebuild the image because the release-style container compiles the Rust server into the runtime image.
+On a cache miss the launcher builds the image and labels it for future runs. Frontend edits and changes to runtime settings such as ports do not trigger a rebuild. Custom Compose build overrides, such as CUDA build arguments, request a local build outside the CI cache.
 
 ### Production Plugin Artifacts
 
@@ -347,8 +335,8 @@ The GPU compose files use a CUDA-specific Docker target:
 - `backend/compose.gpu.yml` for packaged GPU backends
 - `backend/compose.gpu.dev.yml` for local GPU development
 
-Those compose files select the `cuda-runtime` Docker target and pass the
-canonical `CANDLE_FEATURES=cuda,cudnn` feature set to the Candle dependencies.
+GPU builds select the `cuda-runtime` Docker target, which uses the canonical
+`CANDLE_FEATURES=cuda,cudnn` feature set for the Candle dependencies.
 The target uses matching CUDA 12.4.1 cuDNN development and runtime bases and
 reports `cuda=true cudnn=true` in its startup log. Building or running these
 images requires an NVIDIA-capable Docker environment with the NVIDIA container

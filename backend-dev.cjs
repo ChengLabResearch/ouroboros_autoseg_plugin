@@ -1,92 +1,16 @@
-const { upAll, downAll } = require('docker-compose')
+const { config, upAll, downAll } = require('docker-compose')
 const { join } = require('path')
 const { execFileSync } = require('child_process')
-const { createHash } = require('crypto')
-const { existsSync, readFileSync, readdirSync, statSync, writeFileSync } = require('fs')
+const { writeFileSync } = require('fs')
 
 const containerFolder = join(__dirname, 'backend')
 const statusFile = join(__dirname, '.docker-build-status.json')
 const serviceName = 'our_autoseg'
 const sessionId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
-const dependencyPaths = [
-    '.dockerignore',
-    'Cargo.lock',
-    'Cargo.toml',
-    'Dockerfile',
-    'about.hbs',
-    'about.toml',
-    'build.rs',
-    'compose.dev.yml',
-    'compose.gpu.dev.yml',
-    'compose.gpu.yml',
-    'compose.yml',
-    'licenses',
-    'src',
-    'tests'
-]
-
-function fileHash(path) {
-    const hash = createHash('sha256')
-    hash.update(readFileSync(path))
-    return hash.digest('hex')
-}
-
-function computeDependencyHash() {
-    const hash = createHash('sha256')
-    for (const dependencyPath of dependencyPaths) {
-        updatePathHash(hash, dependencyPath)
-    }
-    return hash.digest('hex')
-}
-
-function updatePathHash(hash, relativePath) {
-    const absolutePath = join(containerFolder, relativePath)
-    if (!existsSync(absolutePath)) {
-        hash.update(`${relativePath}:missing;`)
-        return
-    }
-
-    const stats = statSync(absolutePath)
-    if (stats.isDirectory()) {
-        hash.update(`${relativePath}:dir;`)
-        for (const child of readdirSync(absolutePath).sort()) {
-            updatePathHash(hash, `${relativePath}/${child}`)
-        }
-        return
-    }
-
-    if (stats.isFile()) {
-        hash.update(`${relativePath}:file:`)
-        hash.update(fileHash(absolutePath))
-        hash.update(';')
-    }
-}
-
-function readPreviousStatus() {
-    if (!existsSync(statusFile)) {
-        return {}
-    }
-    try {
-        return JSON.parse(readFileSync(statusFile, 'utf8'))
-    } catch (_e) {
-        return {}
-    }
-}
-
-const dependencyHash = computeDependencyHash()
-const previousStatus = readPreviousStatus()
-// Older sessions recorded the current hash before Compose ran. Only a
-// successful start established that those inputs produced a usable image.
-const lastStartedHash = previousStatus.last_started_dependency_hash
-    ?? (previousStatus.ready_at ? previousStatus.dependency_hash : null)
-const shouldBuild = lastStartedHash !== dependencyHash
-
 const state = {
     session_id: sessionId,
     service: serviceName,
     compose_file: null,
-    last_started_dependency_hash: lastStartedHash,
-    rebuild_required: shouldBuild,
     phase: 'initializing',
     started_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
@@ -116,7 +40,7 @@ const hasGpu = checkGpu()
 const composeFile = hasGpu ? 'compose.gpu.dev.yml' : 'compose.dev.yml'
 state.compose_file = composeFile
 
-console.log(`Hardware Check: ${hasGpu ? 'NVIDIA GPU Detected ?' : 'No GPU Detected ?'}`)
+console.log(`Hardware check: ${hasGpu ? 'NVIDIA GPU detected' : 'no GPU detected'}`)
 const composeOptions = { cwd: containerFolder, config: composeFile, log: false }
 let retryTimer
 let retryDelay = 5000
@@ -125,9 +49,44 @@ function composeError(error) {
     return error.err?.trim() || error.message || String(error)
 }
 
-function startWhenDockerIsReady() {
+async function findDevImage(daemonPlatform) {
+    const { data } = await config(composeOptions)
+    const service = data.config.services[serviceName]
+    const build = service.build
+    const variant = hasGpu ? 'cuda' : 'cpu'
+
+    // Local Compose build overrides (e.g. a different CUDA compute capability)
+    // are outside the CI fingerprint. Let Compose build those on their own terms.
+    const canonicalBuild = !service.image && build?.context === containerFolder
+        && (build.dockerfile ?? 'Dockerfile') === 'Dockerfile'
+        && build.target === (hasGpu ? 'cuda-runtime' : 'runtime')
+        && Object.keys(build).every(key => ['context', 'dockerfile', 'target', 'labels'].includes(key))
+        && Object.keys(build.labels ?? {}).every(key => [
+            'io.ouroboros.build.fingerprint', 'io.ouroboros.build.variant'
+        ].includes(key))
+    if (!canonicalBuild) return {}
+
+    const { buildFingerprint } = await import('./scripts/backend-build-fingerprint.mjs')
+    const { fingerprint } = await buildFingerprint({
+        root: __dirname,
+        variant,
+        platform: service.platform || daemonPlatform
+    })
+    // --all includes CI images kept by digest after their local tag moved.
+    const matches = execFileSync('docker', [
+        'image', 'ls', '--all', '--quiet', '--no-trunc',
+        '--filter', `label=io.ouroboros.build.fingerprint=${fingerprint}`,
+        '--filter', `label=io.ouroboros.build.variant=${variant}`
+    ], { encoding: 'utf8' }).trim()
+    return { fingerprint, image: matches.split(/\s+/)[0] }
+}
+
+async function startWhenDockerIsReady() {
+    let daemonPlatform
     try {
-        execFileSync('docker', ['info', '--format', '{{.ServerVersion}}'], { stdio: 'ignore', timeout: 5000 })
+        daemonPlatform = execFileSync('docker', ['version', '--format', '{{.Server.Os}}/{{.Server.Arch}}'], {
+            encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000
+        }).trim()
     } catch {
         if (state.phase !== 'waiting-for-docker') {
             console.log('Waiting for Docker to start...')
@@ -138,24 +97,29 @@ function startWhenDockerIsReady() {
         return
     }
 
-    console.log(`Starting Docker container using ${composeFile}...`)
-    console.log(shouldBuild ? 'Building the backend image...' : 'Reusing the existing image...')
-    writeStatus({
-        phase: shouldBuild ? 'building' : 'starting',
-        last_started_dependency_hash: shouldBuild ? null : lastStartedHash
-    })
-    upAll({ ...composeOptions, commandOptions: shouldBuild ? ['--build'] : [] })
-        .then(() => {
-            writeStatus({
-                phase: 'running',
-                last_started_dependency_hash: dependencyHash,
-                ready_at: new Date().toISOString()
-            })
+    try {
+        const { fingerprint, image } = await findDevImage(daemonPlatform)
+        if (state.phase === 'stopping') return
+
+        console.log(image
+            ? `Reusing local ${image} with backend fingerprint ${fingerprint}`
+            : `Building the backend image (${fingerprint || 'custom Compose build settings'})`)
+        writeStatus({ phase: image ? 'starting' : 'building' })
+        await upAll({
+            ...composeOptions,
+            env: {
+                ...process.env,
+                OUROBOROS_DEV_BACKEND_IMAGE: image || '',
+                OUROBOROS_DEV_BUILD_FINGERPRINT: fingerprint || ''
+            },
+            commandOptions: image ? ['--no-build', '--pull', 'never'] : ['--build']
         })
-        .catch((error) => {
-            writeStatus({ phase: 'error', error: composeError(error) })
-            console.error('Failed to start plugin docker environment.', error)
-        })
+        if (state.phase !== 'stopping') writeStatus({ phase: 'running', ready_at: new Date().toISOString() })
+    } catch (error) {
+        if (state.phase === 'stopping') return
+        writeStatus({ phase: 'error', error: composeError(error) })
+        console.error('Failed to start plugin docker environment.', error)
+    }
 }
 
 async function cleanup() {
@@ -177,5 +141,6 @@ async function cleanup() {
 
 process.on('SIGINT', cleanup)
 process.on('SIGTERM', cleanup)
+writeStatus()
 startWhenDockerIsReady()
 setInterval(() => {}, 1000)
