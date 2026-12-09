@@ -13,9 +13,10 @@ type Props = {
 };
 
 export default function OptionsPanel({ onSubmit, isRunning, initial, prompt }: Props) {
-    const { path: fp, predictor, mode, box, size: previewSize, boxMode, selectInput } = prompt;
+    const { path: fp, model, predictor, mode, box, size: previewSize, boxMode, selectInput } = prompt;
     const [outFp, setOutFp] = useState(initial?.output_file ?? '');
-    const [model, setModel] = useState(initial?.model_type ?? 'sam3');
+    const polar = model === 'polar_dp';
+    const polarReason = polar ? 'Polar DP uses a trace point on every frame. The nearest frame edge sets the search radius.' : undefined;
     const [overlayAnnotationPoints, setOverlayAnnotationPoints] = useState(initial?.overlay_annotation_points ?? false);
     const [keepCenterlineComponent, setKeepCenterlineComponent] = useState(initial?.keep_centerline_component ?? false);
     const [maxPromptGap, setMaxPromptGap] = useState(String(initial?.max_prompt_gap ?? ''));
@@ -292,9 +293,10 @@ export default function OptionsPanel({ onSubmit, isRunning, initial, prompt }: P
         Number.isSafeInteger(growthValue) && growthValue >= 0;
     const validWindowSize = !windowSizeBadInput && (windowSize === '' ||
         (Number.isSafeInteger(sizeValue) && sizeValue > 0));
+    const useInputWindow = inputWindowEnabled && !polar;
     const validInputWindow = validWindowMargin && validWindowGrowth && validWindowSize;
     const canRun = !isRunning && fp && outFp && (boxMode ? validBox : !videoPredictor || validPromptGap) &&
-        (!inputWindowEnabled || validInputWindow);
+        (!useInputWindow || validInputWindow);
 
     return (
         <div className={styles.container}>
@@ -313,7 +315,7 @@ export default function OptionsPanel({ onSubmit, isRunning, initial, prompt }: P
                             overlay_annotation_points: overlayAnnotationPoints,
                             keep_centerline_component: keepCenterlineComponent,
                             max_prompt_gap: videoPredictor && !boxMode && maxPromptGap !== '' ? gapValue : null,
-                            input_window: inputWindowEnabled ? {
+                            input_window: useInputWindow ? {
                                 margin: marginValue,
                                 max_growth: growthValue,
                                 window_size: windowSize === '' ? null : sizeValue,
@@ -358,54 +360,57 @@ export default function OptionsPanel({ onSubmit, isRunning, initial, prompt }: P
                         />
                     </HelpRow>
 
-                    <HelpRow id="predictor" label="Predictor">
-                        <select className={styles.select} value={predictor} onChange={e => prompt.selectPredictor(e.target.value)}>
-                            <option value="ImagePredictor">Image Predictor</option>
+                    <HelpRow id="predictor" disabledReason={polarReason} label="Predictor">
+                        <select className={styles.select} value={predictor} disabled={polar} onChange={e => prompt.selectPredictor(e.target.value)}>
+                            <option value="ImagePredictor">{polar ? 'Per-frame trace' : 'Image Predictor'}</option>
                             <option value="VideoPredictor">Video Predictor</option>
                         </select>
                     </HelpRow>
 
                     <HelpRow id="model" label="Model">
-                        <select className={styles.select} value={model} onChange={e => setModel(e.target.value)}>
+                        <select className={styles.select} value={model} onChange={e => prompt.selectModel(e.target.value)}>
                             <option value="sam3">Sam3</option>
                             <option value="medical_sam3">Medical SAM3</option>
+                            <option value="polar_dp">Polar DP (CPU)</option>
                         </select>
                     </HelpRow>
 
-                    <HelpRow id="prompt-mode" label="Prompt mode">
-                        <select className={styles.select} value={mode} disabled={isRunning}
+                    <HelpRow id="prompt-mode" disabledReason={polarReason} label="Prompt mode">
+                        <select className={styles.select} value={mode} disabled={isRunning || polar}
                             onChange={e => prompt.selectMode(e.target.value === 'box' ? 'box' : 'trace')}>
                             <option value="trace">Trace points</option>
                             <option value="box" disabled={!videoPredictor}>Box{videoPredictor ? '' : ' (video only)'}</option>
                         </select>
                     </HelpRow>
-                    {videoPredictor && !boxMode && <>
-                        <HelpRow id="max-prompt-gap" label="Max Prompt Gap (slices)">
+                    {(polar || (videoPredictor && !boxMode)) && <>
+                        <HelpRow id="max-prompt-gap" disabledReason={polarReason} label="Max Prompt Gap (slices)">
                             <input
                                 className={styles.input}
                                 type="number"
                                 min="1"
                                 step="1"
                                 placeholder="Off"
-                                value={maxPromptGap}
+                                disabled={polar}
+                                value={polar ? '' : maxPromptGap}
                                 onChange={(e) => {
                                     setMaxPromptGap(e.target.value);
                                     setPromptGapBadInput(e.target.validity.badInput);
                                 }}
-                                aria-invalid={!validPromptGap}
+                                aria-invalid={!polar && !validPromptGap}
                             />
                         </HelpRow>
-                        {!validPromptGap && <p role="alert">Enter a positive whole number of slices, or leave blank to turn this off.</p>}
+                        {!polar && !validPromptGap && <p role="alert">Enter a positive whole number of slices, or leave blank to turn this off.</p>}
                     </>}
 
-                    <HelpRow id="input-window" label="Restrict Input Window">
+                    <HelpRow id="input-window" disabledReason={polarReason} label="Restrict Input Window">
                         <input
                             type="checkbox"
-                            checked={inputWindowEnabled}
+                            disabled={polar}
+                            checked={useInputWindow}
                             onChange={(e) => setInputWindowEnabled(e.target.checked)}
                         />
                     </HelpRow>
-                    {inputWindowEnabled && <>
+                    {useInputWindow && <>
                         <HelpRow id="input-window-margin" label="Window Margin (px)">
                             <input
                                 className={styles.input}

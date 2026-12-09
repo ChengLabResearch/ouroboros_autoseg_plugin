@@ -5,7 +5,7 @@ const help = {
     'input-file': 'Path to the straightened TIFF stack or directory of TIFF slices. Type the path or drag the input here.',
     'output-file': 'Path and filename for the output segmentation mask stack.',
     predictor: 'Image Predictor segments each frame from its trace point. Video Predictor tracks the structure through the stack from prompted frames.',
-    model: 'Choose the checkpoint used for segmentation. Available weights and downloads appear in Models.',
+    model: 'Choose a segmentation method. SAM3 checkpoints are available in Models. Polar DP finds the lumen boundary on the CPU without a download.',
     'prompt-mode': 'Trace points guide segmentation along the centre line. With Video Predictor, you can instead draw a rectangle on frame 0. Cleanup and repair still use the trace.',
     'max-prompt-gap': 'Leave blank to keep the original prompts. A positive gap adds interpolated prompts between existing prompts. Leading and trailing slices stay unchanged. Smaller gaps use more tracker memory. Added points force the traced location into the mask, including off-target tissue if the trace misses the lumen. Draw Prompts marks added points with hollow diamonds.',
     'input-window': 'Blank the background outside a window following the accepted component around the trace. Frame geometry stays unchanged. A flagged frame holds the last accepted window. A prompted frame recentres it at the same size. Small components can shrink the window enough to miss part of the structure. Review for missed regions and leakage.',
@@ -22,10 +22,11 @@ const help = {
 
 type Control = ReactElement<{ id?: string; disabled?: boolean; 'aria-describedby'?: string }>;
 
-export default function HelpRow({ id, label, children }: {
+export default function HelpRow({ id, label, children, disabledReason }: {
     id: keyof typeof help;
     label: string;
     children?: Control;
+    disabledReason?: string;
 }) {
     const tooltip = useRef<HTMLSpanElement>(null);
     const anchor = `--${id}`;
@@ -45,7 +46,7 @@ export default function HelpRow({ id, label, children }: {
                 </div>
             </> : <span className={styles.label} tabIndex={0} aria-describedby={description}>{label}</span>}
             <span ref={tooltip} popover="hint" role="tooltip" id={description}
-                className={styles.tooltip} style={{ positionAnchor: anchor }}>{help[id]}</span>
+                className={styles.tooltip} style={{ positionAnchor: anchor }}>{disabledReason ?? help[id]}</span>
         </div>
     );
 }

@@ -6,6 +6,20 @@ A plugin consists of a React frontend and a Docker backend. It has a GitHub acti
 
 The main production app has an option to download a plugin from GitHub in the plugin manager.
 
+## Polar DP
+
+Select **Polar DP (CPU)** in Model to segment a single-channel straightened stack
+from its interpolated trace points. This classical method runs on the CPU in
+either backend image and needs no checkpoint. On each frame it searches from
+1 pixel to the distance from the trace point to the nearest frame edge, rounded
+down, minus 2 pixels. A point at (80, 80) in a 160 × 160 frame gives a 78-pixel
+maximum. Each point must leave room for at least one radius.
+
+The method finds a closed dark-to-bright boundary around the point. The previous
+boundary contributes a soft radius penalty in stack order. Centre-line cleanup,
+frame repair, the unrepaired stack and the prompt overlay use the usual output
+paths. The prompt JSON beside the mask records the method and search settings.
+
 ## Licensing
 
 - **The plugin** (frontend and backend source in this repository) is MIT-licensed; see [`LICENSE`](LICENSE).

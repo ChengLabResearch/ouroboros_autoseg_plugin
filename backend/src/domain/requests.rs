@@ -142,6 +142,14 @@ impl ProcessRequest {
         if self.model_type.trim().is_empty() {
             return Err(AppError::bad_request("model_type must not be empty"));
         }
+        if self.model_type == crate::inference::polar_dp::METHOD
+            && (self.predictor_type != "ImagePredictor"
+                || self.prompt != PromptSelection::Trace
+                || self.max_prompt_gap.is_some()
+                || self.input_window.is_some())
+        {
+            return Err(AppError::bad_request("Polar DP uses per-frame trace points and a frame-based radius; select ImagePredictor with trace prompts, no max prompt gap and no adaptive input window"));
+        }
         if let Some(options) = self.input_window {
             options.validate()?;
         }
@@ -344,5 +352,33 @@ mod box_tests {
         mixed["prompt_mode"] = "trace".into();
         assert!(parse(mixed).is_err());
         assert_eq!(parse(json!({})).unwrap().prompt, PromptSelection::Trace);
+    }
+
+    #[test]
+    fn polar_accepts_cleanup_and_repair_and_rejects_conflicting_prompt_settings() {
+        let request = json!({
+            "file_path":"in.tif","output_file":"out.tif","model_type":"polar_dp",
+            "predictor_type":"ImagePredictor","keep_centerline_component":true,
+            "repair_inconsistent_frames":true,"keep_unrepaired":true,"overlay_annotation_points":true,
+        });
+        let parse = |wire| {
+            serde_json::from_value::<ProcessRequest>(wire)
+                .unwrap()
+                .validate()
+        };
+        assert!(parse(request.clone()).is_ok());
+        for change in [
+            json!({"predictor_type":"VideoPredictor"}),
+            json!({"max_prompt_gap":3}),
+            json!({"input_window":{"margin":4}}),
+            json!({"prompt_mode":"box","box_prompt":{"left":1,"top":1,"right":5,"bottom":5,"frame_index":0}}),
+        ] {
+            let mut conflicting = request.clone();
+            conflicting
+                .as_object_mut()
+                .unwrap()
+                .extend(change.as_object().unwrap().clone());
+            assert!(parse(conflicting).is_err());
+        }
     }
 }

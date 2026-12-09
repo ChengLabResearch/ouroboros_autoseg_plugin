@@ -15,6 +15,7 @@ impl ModelRegistry {
             "sam2_hiera_large",
             "sam3",
             "medical_sam3",
+            super::polar_dp::METHOD,
         ]);
 
         Self {

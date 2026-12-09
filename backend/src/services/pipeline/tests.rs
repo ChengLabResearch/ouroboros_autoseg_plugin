@@ -1389,7 +1389,7 @@ async fn image_loop_windows_before_encoding_and_preserves_raw_masks_and_prepared
     .unwrap();
     let (progress, _receiver) = crate::services::progress::channel();
     let output = segment_image_frames(
-        &segmenter,
+        super::ImageMethod::Model(&segmenter),
         &prepared,
         Some(Arc::new(Mutex::new(controller))),
         &progress,
