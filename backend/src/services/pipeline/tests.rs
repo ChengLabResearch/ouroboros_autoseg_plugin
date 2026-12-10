@@ -8,8 +8,8 @@ use serde_json::{json, Value};
 use tracing::instrument::WithSubscriber;
 
 use super::{
-    annotation_overlay_path, inference_device, plan, prepare, run, save_masks,
-    segment_image_frames, validate_video_masks,
+    annotation_overlay_path, finish_output, inference_device, plan, prepare, run,
+    segment_image_frames, MaskOutput, PreparedPipelineInput,
 };
 use crate::{
     app_state::AppState,
@@ -25,7 +25,45 @@ use crate::{
     },
     inference::image::{FrameMask, ImageSegmenter, PointPrompt},
 };
+use crate::{inference::video::FrameSink, services::progress::ProgressSender};
 use uuid::Uuid;
+
+async fn stream_fixture(
+    state: &AppState,
+    prepared: &PreparedPipelineInput,
+    request: &ProcessRequest,
+    masks: &[FrameMask],
+    progress: &ProgressSender,
+) -> Result<(), AppError> {
+    let mut output = MaskOutput::new(
+        Arc::new(prepared.clone()),
+        Arc::new(request.clone()),
+        progress,
+    )?;
+    for (i, mask) in masks.iter().enumerate() {
+        if let Some(window) = output.input_window() {
+            window
+                .lock()
+                .unwrap()
+                .blank_frame(i, &mut prepared.staged_frames[i].frame.clone())?;
+        }
+        output.push(i, mask.clone())?;
+    }
+    finish_output(state, output).await
+}
+
+fn validate_video_masks(
+    masks: &[FrameMask],
+    prepared: &PreparedPipelineInput,
+) -> Result<(), AppError> {
+    let (tx, _rx) = crate::services::progress::channel();
+    let request = sample_request("VideoPredictor");
+    let mut output = MaskOutput::new(Arc::new(prepared.clone()), Arc::new(request.clone()), &tx)?;
+    for (i, mask) in masks.iter().enumerate() {
+        output.push(i, mask.clone())?;
+    }
+    output.complete().map(|_| ())
+}
 
 fn unique_temp_dir() -> PathBuf {
     let path = std::env::temp_dir().join(format!("ouroboros-rust-phase3-{}", Uuid::new_v4()));
@@ -364,7 +402,7 @@ async fn prepared_prompts_feed_both_adapters_and_exact_overlay_without_changing_
             );
         }
 
-        let mut masks = vec![
+        let masks = vec![
             FrameMask {
                 encoding: Default::default(),
                 width: 64,
@@ -374,16 +412,9 @@ async fn prepared_prompts_feed_both_adapters_and_exact_overlay_without_changing_
             11
         ];
         let (progress, _receiver) = tokio::sync::mpsc::unbounded_channel();
-        save_masks(
-            &fixture.state,
-            &prepared,
-            &request,
-            &mut masks,
-            None,
-            &progress,
-        )
-        .await
-        .unwrap();
+        stream_fixture(&fixture.state, &prepared, &request, &masks, &progress)
+            .await
+            .unwrap();
         let primary = read_volume_frames(&prepared.plan.volume_output)
             .await
             .unwrap();
@@ -569,7 +600,7 @@ async fn save_masks_delivers_primary_and_requested_overlay_to_windows_host() {
         let prepared = prepare(&fixture.state, &request)
             .await
             .expect("prepare input");
-        let mut masks = vec![
+        let masks = vec![
             FrameMask {
                 encoding: Default::default(),
                 width: 4,
@@ -587,16 +618,9 @@ async fn save_masks_delivers_primary_and_requested_overlay_to_windows_host() {
         assert!(!fixture.host_outputs.exists());
         assert!(!prepared.plan.volume_output.exists());
 
-        save_masks(
-            &fixture.state,
-            &prepared,
-            &request,
-            &mut masks,
-            None,
-            &progress,
-        )
-        .await
-        .expect("write output before requesting host delivery");
+        stream_fixture(&fixture.state, &prepared, &request, &masks, &progress)
+            .await
+            .expect("write output before requesting host delivery");
 
         let mut files = vec![json!({
             "sourcePath": r"C:\Data Set\output\segmented.tif", "targetPath": "Segmentation"
@@ -659,7 +683,7 @@ async fn save_masks_propagates_host_delivery_failure_and_retains_volume_output()
     let prepared = prepare(&fixture.state, &request)
         .await
         .expect("prepare input");
-    let mut masks = vec![
+    let masks = vec![
         FrameMask {
             encoding: Default::default(),
             width: 4,
@@ -670,16 +694,9 @@ async fn save_masks_propagates_host_delivery_failure_and_retains_volume_output()
     ];
     let (progress, _receiver) = crate::services::progress::channel();
 
-    let error = save_masks(
-        &fixture.state,
-        &prepared,
-        &request,
-        &mut masks,
-        None,
-        &progress,
-    )
-    .await
-    .expect_err("saving must fail when host delivery fails");
+    let error = stream_fixture(&fixture.state, &prepared, &request, &masks, &progress)
+        .await
+        .expect_err("saving must fail when host delivery fails");
 
     assert!(
         error.to_string().contains("fixture copy-to-host failed"),
@@ -825,9 +842,13 @@ async fn run_requires_downloaded_sam3_checkpoint_before_staging() {
     write_input_volume(&plugin_root.join("input-stack.tif"), None);
 
     let (progress, _receiver) = crate::services::progress::channel();
-    let error = run(&state, &sample_request("ImagePredictor"), &progress)
-        .await
-        .expect_err("run without downloaded model should fail");
+    let error = run(
+        &state,
+        Arc::new(sample_request("ImagePredictor")),
+        &progress,
+    )
+    .await
+    .expect_err("run without downloaded model should fail");
 
     assert!(
         error.to_string().contains("SAM3 checkpoint missing"),
@@ -870,7 +891,7 @@ async fn cleanup_applies_to_both_predictors_before_primary_and_overlay_delivery(
             request.keep_centerline_component = enabled;
             request.overlay_annotation_points = true;
             let prepared = prepare(&fixture.state, &request).await.unwrap();
-            let mut masks = vec![
+            let masks = vec![
                 FrameMask {
                     encoding: Default::default(),
                     width: 4,
@@ -880,16 +901,9 @@ async fn cleanup_applies_to_both_predictors_before_primary_and_overlay_delivery(
                 2
             ];
             let (progress, _receiver) = crate::services::progress::channel();
-            save_masks(
-                &fixture.state,
-                &prepared,
-                &request,
-                &mut masks,
-                None,
-                &progress,
-            )
-            .await
-            .unwrap();
+            stream_fixture(&fixture.state, &prepared, &request, &masks, &progress)
+                .await
+                .unwrap();
             let output = read_volume_frames(&fixture.host_outputs.join("segmented.tif"))
                 .await
                 .unwrap();
@@ -901,7 +915,10 @@ async fn cleanup_applies_to_both_predictors_before_primary_and_overlay_delivery(
             .await
             .unwrap();
             for frame in 0..2 {
-                assert_eq!(output[frame].pixels, masks[frame].pixels);
+                assert_eq!(
+                    output[frame].pixels.iter().filter(|&&p| p != 0).count(),
+                    if enabled { 1 } else { 2 }
+                );
                 assert_eq!(output[frame].pixels[0], 255);
                 assert_eq!(output[frame].pixels[7], if enabled { 0 } else { 255 });
                 assert_eq!(overlay[frame].pixels[0], 127);
@@ -989,12 +1006,11 @@ async fn repair_delivers_report_overlay_and_optional_stack_after_cleanup_for_bot
                 let expected_report =
                     repair_inconsistent_frames(&mut expected_masks, &prepared.annotation_points)
                         .unwrap();
-                let mut input_window = request.input_window.map(|options| {
+                let input_window = request.input_window.map(|options| {
                     let mut controller = InputWindowController::new(
                         options,
                         prepared.annotation_points.clone(),
                         prepared.prompts.clone(),
-                        true,
                     )
                     .unwrap();
                     for (index, (staged, mask)) in
@@ -1024,17 +1040,10 @@ async fn repair_delivers_report_overlay_and_optional_stack_after_cleanup_for_bot
                     .without_time()
                     .with_writer(move || writer.try_clone().unwrap())
                     .finish();
-                save_masks(
-                    &fixture.state,
-                    &prepared,
-                    &request,
-                    &mut masks,
-                    input_window.as_mut(),
-                    &progress,
-                )
-                .with_subscriber(subscriber)
-                .await
-                .unwrap();
+                stream_fixture(&fixture.state, &prepared, &request, &masks, &progress)
+                    .with_subscriber(subscriber)
+                    .await
+                    .unwrap();
 
                 let output = read_volume_frames(&fixture.host_outputs.join("segmented.tif"))
                     .await
@@ -1074,12 +1083,6 @@ async fn repair_delivers_report_overlay_and_optional_stack_after_cleanup_for_bot
                             "classification is owned only by root repair records"
                         );
                     }
-                    assert!(input_window
-                        .as_ref()
-                        .unwrap()
-                        .frames
-                        .iter()
-                        .all(|frame| frame.raw_detection.is_none()));
                 }
                 let expected_json = serde_json::to_value(&expected_report).unwrap();
                 assert_eq!(report["frames"], expected_json["frames"]);
@@ -1170,7 +1173,7 @@ async fn disabled_repair_preserves_mask_bytes_and_delivers_prompt_metadata() {
         request.keep_centerline_component = cleanup;
         request.keep_unrepaired = keep_unrepaired;
         let prepared = prepare(&fixture.state, &request).await.unwrap();
-        let mut masks = vec![
+        let masks = vec![
             FrameMask {
                 encoding: Default::default(),
                 width: 4,
@@ -1192,16 +1195,9 @@ async fn disabled_repair_preserves_mask_bytes_and_delivers_prompt_metadata() {
             .await
             .unwrap();
         let (progress, _receiver) = crate::services::progress::channel();
-        save_masks(
-            &fixture.state,
-            &prepared,
-            &request,
-            &mut masks,
-            None,
-            &progress,
-        )
-        .await
-        .unwrap();
+        stream_fixture(&fixture.state, &prepared, &request, &masks, &progress)
+            .await
+            .unwrap();
         assert_eq!(
             std::fs::read(fixture.host_outputs.join("segmented.tif")).unwrap(),
             std::fs::read(expected_path).unwrap()
@@ -1237,7 +1233,7 @@ async fn window_only_and_centerline_jobs_deliver_each_detection_record_once() {
         request.keep_unrepaired = true; // Still ignored while repair is disabled.
         request.overlay_annotation_points = true;
         let prepared = prepare(&fixture.state, &request).await.unwrap();
-        let mut masks = vec![
+        let masks = vec![
             FrameMask {
                 encoding: Default::default(),
                 width: 4,
@@ -1250,7 +1246,6 @@ async fn window_only_and_centerline_jobs_deliver_each_detection_record_once() {
             request.input_window.unwrap(),
             prepared.annotation_points.clone(),
             prepared.prompts.clone(),
-            cleanup,
         )
         .unwrap();
         for (index, (staged, mask)) in prepared.staged_frames.iter().zip(&masks).enumerate() {
@@ -1259,19 +1254,12 @@ async fn window_only_and_centerline_jobs_deliver_each_detection_record_once() {
                 .unwrap();
             controller.observe(index, Arc::new(mask.clone())).unwrap();
         }
-        let mut window = controller.finish().unwrap();
+        let window = controller.finish().unwrap();
         let before = serde_json::to_value(&window).unwrap();
         let (progress, _receiver) = crate::services::progress::channel();
-        save_masks(
-            &fixture.state,
-            &prepared,
-            &request,
-            &mut masks,
-            Some(&mut window),
-            &progress,
-        )
-        .await
-        .unwrap();
+        stream_fixture(&fixture.state, &prepared, &request, &masks, &progress)
+            .await
+            .unwrap();
 
         let primary = read_volume_frames(&fixture.host_outputs.join("segmented.tif"))
             .await
@@ -1311,13 +1299,7 @@ async fn window_only_and_centerline_jobs_deliver_each_detection_record_once() {
                 assert!(document.get("frames").is_none());
             }
         }
-        assert_eq!(
-            window
-                .frames
-                .iter()
-                .all(|frame| frame.raw_detection.is_none()),
-            cleanup
-        );
+
         let overlay = read_volume_frames(
             &fixture
                 .host_outputs
@@ -1398,29 +1380,29 @@ async fn image_loop_windows_before_encoding_and_preserves_raw_masks_and_prepared
         calls: Mutex::new(vec![]),
         output: raw,
     };
-    let controller = InputWindowController::new(
-        InputWindowOptions::default(),
-        prepared.annotation_points.clone(),
-        prepared.prompts.clone(),
-        false,
-    )
-    .unwrap();
+    let mut request = sample_request("ImagePredictor");
+    request.input_window = Some(InputWindowOptions::default());
     let (progress, _receiver) = crate::services::progress::channel();
-    let output = segment_image_frames(
-        super::ImageMethod::Model(&segmenter),
-        &prepared,
-        Some(Arc::new(Mutex::new(controller))),
+    let mut output = MaskOutput::new(
+        Arc::new(prepared.clone()),
+        Arc::new(request.clone()),
         &progress,
     )
-    .await
     .unwrap();
+    segment_image_frames(super::ImageMethod::Model(&segmenter), &mut output)
+        .await
+        .unwrap();
+    let (_, window_report) = output.complete().unwrap();
+    let written = read_volume_frames(&prepared.plan.volume_output)
+        .await
+        .unwrap();
     let calls = segmenter.calls.lock().unwrap();
     assert_eq!(calls.len(), 2);
     assert_eq!(
         calls[0].0, prepared.staged_frames[0].frame,
         "automatic startup waits for an accepted component without restricting input"
     );
-    let window = &output.input_window.as_ref().unwrap().frames[1];
+    let window = &window_report.as_ref().unwrap().frames[1];
     assert_eq!(
         (
             window.bounds.left,
@@ -1454,7 +1436,7 @@ async fn image_loop_windows_before_encoding_and_preserves_raw_masks_and_prepared
             prepared.prompts[index].points().as_ptr() as usize,
             "the canonical prompt slice crosses the adapter unchanged"
         );
-        assert_eq!(output.masks[index].pixels, segmenter.output.pixels);
+        assert_eq!(written[index].pixels, segmenter.output.pixels);
         assert_eq!(
             prepared.staged_frames[index].frame.pixels, pages[index].pixels,
             "source frames remain unchanged"
@@ -1491,7 +1473,7 @@ async fn frame_zero_box_owns_the_only_model_prompt_and_overlay() {
     assert_eq!(submitted.boxes.unwrap(), [(0.625, 0.5, 0.75, 1.0)]);
     assert_eq!(submitted.box_labels.unwrap(), [1]);
     assert!(submitted.points.is_none() && submitted.point_labels.is_none());
-    let mut masks = vec![
+    let masks = vec![
         FrameMask {
             encoding: Default::default(),
             width: 4,
@@ -1501,16 +1483,9 @@ async fn frame_zero_box_owns_the_only_model_prompt_and_overlay() {
         2
     ];
     let (progress, _receiver) = crate::services::progress::channel();
-    save_masks(
-        &fixture.state,
-        &prepared,
-        &request,
-        &mut masks,
-        None,
-        &progress,
-    )
-    .await
-    .unwrap();
+    stream_fixture(&fixture.state, &prepared, &request, &masks, &progress)
+        .await
+        .unwrap();
     let overlay = read_volume_frames(
         &fixture
             .host_outputs
@@ -1633,4 +1608,160 @@ async fn combined_prompt_does_not_substitute_default_points_for_missing_annotati
         .contains("requires embedded"));
     request.prompt = PromptSelection::Text("duct".into());
     assert!(prepare(&fixture.state, &request).await.is_ok());
+}
+
+#[tokio::test]
+async fn live_repair_waits_for_the_recovery_window_then_rewrites_only_the_primary_stack() {
+    let fixture = VolumeFixture::start(None, None);
+    let mut request = sample_request("VideoPredictor");
+    request.repair_inconsistent_frames = true;
+    request.keep_unrepaired = true;
+    request.output_file = "segmented.tif".into();
+    let mut prepared = prepare(&fixture.state, &request).await.unwrap();
+    let count = 158;
+    prepared.volume.geometry = crate::imaging::tiff_io::VolumeGeometry {
+        width: 41,
+        height: 41,
+        frames: count,
+    };
+    prepared.annotation_points = vec![crate::imaging::annotations::AnnotationPoint {
+        x: 20.,
+        y: 20.,
+        z: 0.,
+        origin: AnnotationOrigin::Metadata,
+    }]
+    .into();
+    let good = FrameMask {
+        width: 41,
+        height: 41,
+        encoding: crate::inference::image::MaskEncoding::ObjectLabels,
+        pixels: (0..41 * 41)
+            .map(|i| {
+                if (17..=22).contains(&(i % 41)) && (17..=22).contains(&(i / 41)) {
+                    7
+                } else {
+                    0
+                }
+            })
+            .collect(),
+    };
+    let mut raw = vec![good.clone(); count];
+    for (i, pixel) in raw[0].pixels.iter_mut().enumerate() {
+        if !(20..=21).contains(&(i % 41)) || !(20..=21).contains(&(i / 41)) {
+            *pixel = 0;
+        }
+    }
+    raw[1].pixels.fill(7);
+    raw[count - 1].pixels.fill(0);
+    let mut expected = raw.clone();
+    let expected_report =
+        repair_inconsistent_frames(&mut expected, &prepared.annotation_points).unwrap();
+    let mut at_first_good = raw[..4].to_vec();
+    let early_report =
+        repair_inconsistent_frames(&mut at_first_good, &prepared.annotation_points).unwrap();
+    assert!(
+        !early_report.frames[2].anchor_recovered,
+        "later accepted areas change the median for frame 2"
+    );
+    let path = &prepared.plan.volume_output;
+    let (tx, _rx) = crate::services::progress::channel();
+    let mut output =
+        MaskOutput::new(Arc::new(prepared.clone()), Arc::new(request.clone()), &tx).unwrap();
+    let mut previous_size = 0;
+    for (i, mask) in raw.iter().cloned().enumerate() {
+        output.push(i, mask).unwrap();
+        let size = path.metadata().unwrap().len();
+        assert!(size > previous_size);
+        previous_size = size;
+        if [1, 152, 153].contains(&i) {
+            let primary = read_volume_frames(path).await.unwrap();
+            let original = read_volume_frames(&super::unrepaired_mask_path(path))
+                .await
+                .unwrap();
+            assert_eq!(primary.len(), i + 1);
+            assert_eq!(original.len(), i + 1);
+            assert_eq!(
+                primary[1].pixels,
+                if i == 153 {
+                    &expected[1].pixels
+                } else {
+                    &raw[1].pixels
+                }
+                .as_slice()
+            );
+            assert_eq!(original[1].pixels, raw[1].pixels);
+        }
+    }
+    assert_ne!(expected[1].pixels, raw[1].pixels);
+    assert!(expected_report.frames[2].anchor_recovered);
+    assert_eq!(
+        read_volume_frames(path).await.unwrap()[count - 1].pixels,
+        raw[count - 1].pixels
+    );
+    let (report, _) = output.complete().unwrap();
+    assert_eq!(report.unwrap(), expected_report);
+    let finished = read_volume_frames(path).await.unwrap();
+    for (actual, expected) in finished.iter().zip(expected) {
+        assert_eq!(actual.pixels, expected.pixels);
+    }
+}
+
+#[tokio::test]
+async fn dropping_a_stream_leaves_readable_pages_and_releases_previous_window_masks() {
+    let fixture = VolumeFixture::start(None, None);
+    let mut request = sample_request("VideoPredictor");
+    request.input_window = Some(InputWindowOptions::default());
+    request.keep_centerline_component = true;
+    let mut prepared = prepare(&fixture.state, &request).await.unwrap();
+    prepared.volume.geometry.frames = 100;
+    let (tx, _rx) = crate::services::progress::channel();
+    let mut output =
+        MaskOutput::new(Arc::new(prepared.clone()), Arc::new(request.clone()), &tx).unwrap();
+    let window = output.input_window().unwrap();
+    let mut predecessors = Vec::<std::sync::Weak<FrameMask>>::new();
+    for index in 0..32 {
+        window
+            .lock()
+            .unwrap()
+            .blank_frame(index, &mut prepared.staged_frames[0].frame.clone())
+            .unwrap();
+        let mut pixels = vec![0; 8];
+        pixels[index % 8] = 255;
+        output
+            .push(
+                index,
+                FrameMask {
+                    width: 4,
+                    height: 2,
+                    encoding: Default::default(),
+                    pixels,
+                },
+            )
+            .unwrap();
+        assert!(predecessors.iter().all(|mask| mask.upgrade().is_none()));
+        predecessors.push(Arc::downgrade(
+            window.lock().unwrap().history.latest.as_ref().unwrap(),
+        ));
+    }
+    // A bad callback cannot expose a gap or append a duplicate TIFF page.
+    let unused = FrameMask {
+        width: 4,
+        height: 2,
+        encoding: Default::default(),
+        pixels: vec![1; 8],
+    };
+    for invalid in [31, 33, 100] {
+        assert!(output.push(invalid, unused.clone()).is_err());
+    }
+    drop(window);
+    drop(output);
+    assert!(predecessors.iter().all(|mask| mask.upgrade().is_none()));
+    let pages = read_volume_frames(&prepared.plan.volume_output)
+        .await
+        .unwrap();
+    assert_eq!(pages.len(), 32);
+    for (i, page) in pages.iter().enumerate() {
+        assert_eq!(page.pixels[i % 8], 255);
+    }
+    assert!(!fixture.host_outputs.exists());
 }

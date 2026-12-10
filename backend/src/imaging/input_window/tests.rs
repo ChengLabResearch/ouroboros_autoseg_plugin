@@ -16,7 +16,7 @@ fn controller(options: InputWindowOptions) -> InputWindowController {
             AnnotationOrigin::Metadata,
         )],
     }];
-    InputWindowController::new(options, annotations.into(), prompts.into(), false).unwrap()
+    InputWindowController::new(options, annotations.into(), prompts.into()).unwrap()
 }
 
 fn disc(x: usize, radius: usize) -> FrameMask {
@@ -78,13 +78,7 @@ fn follows_a_moving_disc_without_changing_interior_pixels_or_raw_masks() {
         let expected = mask.pixels.clone();
         window.observe(frame_index, mask.clone()).unwrap();
         assert_eq!(mask.pixels, expected);
-        assert!(window.frames[frame_index]
-            .raw_detection
-            .as_ref()
-            .unwrap()
-            .record
-            .reasons
-            .is_empty());
+        assert!(window.history.report.frames[frame_index].reasons.is_empty());
     }
     let report = window.finish().unwrap();
     assert_eq!(report.summary().resets, 0);
@@ -212,9 +206,9 @@ fn disconnected_raw_flood_does_not_set_the_accepted_window() {
     let original = raw.pixels.clone();
     window.blank_frame(0, &mut image(&raw)).unwrap();
     window.observe(0, raw.clone()).unwrap();
-    let selected = window.frames[0].raw_detection.as_ref().unwrap();
-    assert!(selected.record.reasons.is_empty());
-    assert_eq!(selected.component.pixels, disc(64, 8).pixels);
+    let selected = window.history.latest.as_ref().unwrap();
+    assert!(window.history.report.frames[0].reasons.is_empty());
+    assert_eq!(selected.pixels, disc(64, 8).pixels);
     window.blank_frame(1, &mut image(&raw)).unwrap();
     assert_eq!(
         window.frames[1].bounds,
@@ -297,8 +291,7 @@ fn prompts_translate_accepted_dimensions_even_after_flags_and_near_borders() {
         .collect::<Vec<_>>()
         .into();
     let mut window =
-        InputWindowController::new(InputWindowOptions::default(), annotations, prompts, false)
-            .unwrap();
+        InputWindowController::new(InputWindowOptions::default(), annotations, prompts).unwrap();
     let mut good = disc(64, 8);
     for (row_index, row) in good.pixels.chunks_exact_mut(128).enumerate() {
         if !(60..69).contains(&row_index) {

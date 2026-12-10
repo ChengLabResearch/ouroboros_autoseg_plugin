@@ -17,18 +17,16 @@ later z-annotation reuses that ID, including multiple positive points grouped on
 one frame. A future multi-object annotation schema must provide explicit track
 IDs; independent rows must not implicitly allocate independent objects.
 
-Video propagation is consumed through Candle's streaming callback. Each yielded
-CUDA frame is thresholded and copied into its final CPU `FrameMask` slot before
-the callback returns; the plugin never retains a full `VideoOutput`. Frame
-indices are validated for direction, range, duplicates, and omissions, and the
-session is explicitly closed on both success and failure. Low-memory runs log
-`cached_output_frames` after propagation and require it to be zero.
+Candle delivers each video frame to the same output writer as the image predictor.
+The callback rasterizes the objects, applies requested centre-line cleanup and publishes a
+complete TIFF page in the Docker volume before returning. The writer checks the next
+frame index, native geometry and final count. The session closes on success or failure.
+Low-memory runs log `cached_output_frames` after propagation and require it to be zero.
 
-The final CPU result is intentionally still resident until TIFF writing
-completes. For 4,901 binary 200 x 200 pages, the mask pixel buffers account for
-about 187 MiB, plus vector metadata. The TIFF writer currently makes a
-comparable transient page-data copy, so full-stack host RSS acceptance must
-include both allocations.
+Without repair, only current-frame pixels and any predecessor needed for trace or
+window feedback stay in memory. Repair retains flagged components until their run's
+150-frame lookahead expires. TIFF strip offsets and enabled per-frame reports grow with
+the frame count. The final overlay reads back one finished page at a time.
 
 ## GPU Biological-Stack Smoke
 
