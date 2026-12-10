@@ -930,6 +930,10 @@ async fn cleanup_applies_to_both_predictors_before_primary_and_overlay_delivery(
 
 #[tokio::test]
 async fn repair_delivers_report_overlay_and_optional_stack_after_cleanup_for_both_predictors() {
+    // Other tests emit these events without a subscriber. Register that background
+    // alongside the scoped capture so tracing checks both when a different test
+    // thread first registers a shared callsite.
+    let _background = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     for predictor in ["ImagePredictor", "VideoPredictor"] {
         for cleanup in [false, true] {
             for (keep_unrepaired, window) in
