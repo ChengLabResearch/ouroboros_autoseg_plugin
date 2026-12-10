@@ -26,9 +26,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         &args.checkpoint_path,
         candle_core::Device::Cpu,
     )?;
-    let segmenter = CandleSam3ImageSegmenter {
-        handle: Arc::new(handle),
-    };
+    let segmenter = CandleSam3ImageSegmenter::new(Arc::new(handle), None)?;
     let prompt = PointPrompt::positive(
         (frame.width / 2) as f32,
         (frame.height / 2) as f32,

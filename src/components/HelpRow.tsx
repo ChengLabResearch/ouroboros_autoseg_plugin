@@ -4,9 +4,10 @@ import styles from '../assets/styles.module.css';
 const help = {
     'input-file': 'Path to the straightened TIFF stack or directory of TIFF slices. Type the path or drag the input here.',
     'output-file': 'Path and filename for the output segmentation mask stack.',
-    predictor: 'Image Predictor segments each frame from its trace point. Video Predictor tracks the structure through the stack from prompted frames.',
+    predictor: 'Image Predictor segments each frame independently. Video Predictor tracks the structure through the stack from prompted frames.',
     model: 'Choose a segmentation method. SAM3 checkpoints are available in Models. Polar DP finds the lumen boundary on the CPU without a download.',
-    'prompt-mode': 'Trace points guide segmentation along the centre line. With Video Predictor, you can instead draw a rectangle on frame 0. Cleanup and repair still use the trace.',
+    'prompt-mode': 'Text names the structure. Text + Points combines that concept with the embedded trace. Trace points alone guide the tracker. Box seeds a video from a rectangle on frame 0. Cleanup and repair use the trace independently.',
+    'prompt-text': 'Enter a label for the structure you want to segment. The bundled CLIP tokenizer counts the concept against the model’s 30-token budget.',
     'max-prompt-gap': 'Leave blank to keep the original prompts. A positive gap adds interpolated prompts between existing prompts. Leading and trailing slices stay unchanged. Smaller gaps use more tracker memory. Added points force the traced location into the mask, including off-target tissue if the trace misses the lumen. Draw Prompts marks added points with hollow diamonds.',
     'input-window': 'Blank the background outside a window following the accepted component around the trace. Frame geometry stays unchanged. A flagged frame holds the last accepted window. A prompted frame recentres it at the same size. Small components can shrink the window enough to miss part of the structure. Review for missed regions and leakage.',
     'input-window-margin': 'Padding around the accepted component, in pixels. Start with 8 px. A smaller margin can exclude part of a changing structure.',
@@ -42,7 +43,7 @@ export default function HelpRow({ id, label, children, disabledReason }: {
                     tabIndex={children.props.disabled ? 0 : undefined}
                     aria-describedby={children.props.disabled ? description : undefined}>{label}</label>
                 <div className={styles.inputContainer}>
-                    {cloneElement(children, { id, 'aria-describedby': description })}
+                    {cloneElement(children, { id, 'aria-describedby': [description, children.props['aria-describedby']].filter(Boolean).join(' ') })}
                 </div>
             </> : <span className={styles.label} tabIndex={0} aria-describedby={description}>{label}</span>}
             <span ref={tooltip} popover="hint" role="tooltip" id={description}

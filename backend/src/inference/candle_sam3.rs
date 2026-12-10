@@ -22,12 +22,48 @@ use crate::{
 
 #[derive(Clone)]
 pub struct CandleSam3ImageSegmenter {
-    pub handle: Arc<Sam3ModelHandle>,
+    handle: Arc<Sam3ModelHandle>,
+    text: Option<Arc<sam3::TextEncoding>>,
+}
+
+impl CandleSam3ImageSegmenter {
+    pub fn new(handle: Arc<Sam3ModelHandle>, concept: Option<&str>) -> Result<Self, AppError> {
+        let text = concept
+            .map(|text| {
+                let mut encoding = super::text::checked_encoding(text)?;
+                // Match the video's fixed right padding using the bundled tokenizer's EOS.
+                let eos = *encoding
+                    .get_ids()
+                    .last()
+                    .ok_or_else(|| AppError::internal("Missing CLIP end token"))?;
+                encoding.pad(
+                    handle.image_model.config().text.context_length,
+                    eos,
+                    0,
+                    "<|endoftext|>",
+                    tokenizers::PaddingDirection::Right,
+                );
+                let encode = || {
+                    let ids = candle_core::Tensor::new(encoding.get_ids(), &handle.device)?
+                        .unsqueeze(0)?;
+                    let attention =
+                        candle_core::Tensor::new(encoding.get_attention_mask(), &handle.device)?
+                            .unsqueeze(0)?;
+                    handle.image_model.encode_text_tokens(&ids, &attention)
+                };
+                encode()
+                    .map(Arc::new)
+                    .map_err(|e| AppError::internal(format!("Encoding text concept: {e}")))
+            })
+            .transpose()?;
+        Ok(Self { handle, text })
+    }
 }
 
 #[derive(Clone)]
 pub struct CandleSam3VideoSegmenter {
     pub handle: Arc<Sam3ModelHandle>,
+    pub concept: Option<Arc<str>>,
 }
 
 /// Load SAM3 image and tracker models from a `.pt` checkpoint.
@@ -99,9 +135,12 @@ impl ImageSegmenter for CandleSam3ImageSegmenter {
         let handle = self.handle.clone();
         let frame = frame.clone();
         let prompts = prompts.to_vec();
-        tokio::task::spawn_blocking(move || run_image_inference(&handle, &frame, &prompts))
-            .await
-            .map_err(|e| AppError::internal(e.to_string()))?
+        let text = self.text.clone();
+        tokio::task::spawn_blocking(move || {
+            run_image_inference(&handle, &frame, &prompts, text.as_deref())
+        })
+        .await
+        .map_err(|e| AppError::internal(e.to_string()))?
     }
 }
 
@@ -109,6 +148,7 @@ fn run_image_inference(
     handle: &Sam3ModelHandle,
     frame: &ImageFrame,
     prompts: &[PointPrompt],
+    text: Option<&sam3::TextEncoding>,
 ) -> Result<FrameMask, AppError> {
     let model = &*handle.image_model;
     let device = &handle.device;
@@ -128,18 +168,38 @@ fn run_image_inference(
         .encode_image_features(&preprocessed)
         .map_err(|e| AppError::internal(e.to_string()))?;
 
-    let geometry = build_geometry_prompt(prompts, frame.width, frame.height, device)?;
-    let geo_encoded = model
-        .encode_geometry_prompt(&geometry, &visual)
-        .map_err(|e| AppError::internal(e.to_string()))?;
+    let encode_prompt = || -> candle_core::Result<sam3::EncodedPrompt> {
+        if let Some(text) = text {
+            if prompts.is_empty() {
+                return Ok(sam3::EncodedPrompt {
+                    features: text.memory.clone(),
+                    padding_mask: text.attention_mask.clone(),
+                });
+            }
+        }
+        let geometry = build_geometry_prompt(prompts, frame.width, frame.height, device)
+            .map_err(|e| candle_core::Error::Msg(e.to_string()))?;
+        let geometry = model.encode_geometry_prompt(&geometry, &visual)?;
+        match text {
+            None => Ok(geometry),
+            Some(text) => Ok(sam3::EncodedPrompt {
+                features: candle_core::Tensor::cat(&[&text.memory, &geometry.features], 0)?,
+                padding_mask: candle_core::Tensor::cat(
+                    &[&text.attention_mask, &geometry.padding_mask],
+                    1,
+                )?,
+            }),
+        }
+    };
+    let encoded = encode_prompt().map_err(|e| AppError::internal(e.to_string()))?;
     let fused = model
-        .encode_fused_prompt(&visual, &geo_encoded)
+        .encode_fused_prompt(&visual, &encoded)
         .map_err(|e| AppError::internal(e.to_string()))?;
     let decoder = model
-        .decode_grounding(&fused, &geo_encoded)
+        .decode_grounding(&fused, &encoded)
         .map_err(|e| AppError::internal(e.to_string()))?;
     let segmentation = model
-        .segment_grounding(&visual, &decoder, &fused, &geo_encoded)
+        .segment_grounding(&visual, &decoder, &fused, &encoded)
         .map_err(|e| AppError::internal(e.to_string()))?;
     let scores = model
         .text_detection_scores(&decoder)
@@ -167,11 +227,13 @@ impl VideoSegmenter for CandleSam3VideoSegmenter {
     ) -> Result<SegmentationOutput, AppError> {
         let handle = self.handle.clone();
         let frames_dir = frames_dir.to_path_buf();
+        let concept = self.concept.clone();
         tokio::task::spawn_blocking(move || {
             run_video_inference(
                 &handle,
                 &frames_dir,
                 &prompts,
+                concept.as_deref(),
                 input_window,
                 progress.as_ref(),
             )
@@ -185,6 +247,7 @@ fn run_video_inference(
     handle: &Sam3ModelHandle,
     frames_dir: &Path,
     prompts: &[VideoFramePrompt],
+    concept: Option<&str>,
     input_window: Option<SharedInputWindow>,
     progress: Option<&FrameProgressCallback>,
 ) -> Result<SegmentationOutput, AppError> {
@@ -194,7 +257,7 @@ fn run_video_inference(
     )?;
     let session_config = configured_low_memory_video_session()?;
     let mut session_options = session_config.options.clone();
-    if matches!(prompts.first(), Some(VideoFramePrompt::FirstFrameBox(_))) {
+    if concept.is_some() || matches!(prompts.first(), Some(VideoFramePrompt::FirstFrameBox(_))) {
         session_options.tokenizer_path = Some(crate::config::bundled_tokenizer_path());
     }
     info!(
@@ -236,8 +299,10 @@ fn run_video_inference(
                 .map_err(|e| AppError::internal(e.to_string()))?;
 
             register_single_trajectory_prompts(prompts, |vfp, obj_id| {
-                warn_if_video_prompt_truncated(vfp, tracker_ref.config());
-                let session_prompt = build_session_prompt(vfp, frame_width, frame_height);
+                if concept.is_none() {
+                    warn_if_video_prompt_truncated(vfp, tracker_ref.config());
+                }
+                let session_prompt = build_session_prompt(vfp, concept, frame_width, frame_height);
                 predictor
                     .add_prompt(
                         &session_id,
@@ -703,6 +768,7 @@ mod tests {
 
     fn test_mask(value: u8) -> FrameMask {
         FrameMask {
+            encoding: Default::default(),
             width: 1,
             height: 1,
             pixels: vec![value],
@@ -1009,6 +1075,7 @@ mod tests {
                     .push_forward(
                         frame_idx,
                         FrameMask {
+                            encoding: Default::default(),
                             width: 32,
                             height: 32,
                             pixels,
@@ -1298,7 +1365,7 @@ mod tests {
             .chain((0..16).map(|index| PointPrompt::negative(index as f32, 0.0)))
             .collect(),
         };
-        let session_prompt = build_session_prompt(&prompt, 100, 100);
+        let session_prompt = build_session_prompt(&prompt, None, 100, 100);
         assert_eq!(session_prompt.points.unwrap().len(), 17);
         let labels = session_prompt.point_labels.unwrap();
         assert_eq!(labels.len(), 17);

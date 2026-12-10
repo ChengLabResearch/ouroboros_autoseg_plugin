@@ -191,6 +191,7 @@ impl TraceComponentSelector {
         self.reached.clear();
         self.reached.resize(mask.pixels.len(), false);
         self.queue.clear();
+        let label = mask.encoding.label(mask.pixels[seed]);
         self.queue.push(seed);
         self.reached[seed] = true;
         let mut next = 0;
@@ -202,7 +203,7 @@ impl TraceComponentSelector {
             for yy in y.saturating_sub(1)..=(y + 1).min(mask.height - 1) {
                 for xx in x.saturating_sub(1)..=(x + 1).min(mask.width - 1) {
                     let neighbor = yy * mask.width + xx;
-                    if !self.reached[neighbor] && mask.pixels[neighbor] != 0 {
+                    if !self.reached[neighbor] && mask.encoding.label(mask.pixels[neighbor]) == label {
                         self.reached[neighbor] = true;
                         self.queue.push(neighbor);
                     }

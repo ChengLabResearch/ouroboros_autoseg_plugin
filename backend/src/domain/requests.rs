@@ -44,14 +44,27 @@ pub enum PromptSelection {
     #[default]
     Trace,
     Box(std::sync::Arc<crate::imaging::input_window::PixelBounds>),
+    Text(std::sync::Arc<str>),
+    TextPoints(std::sync::Arc<str>),
+}
+
+impl PromptSelection {
+    pub fn concept(&self) -> Option<&std::sync::Arc<str>> {
+        match self {
+            Self::Text(text) | Self::TextPoints(text) => Some(text),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 enum PromptMode {
     #[default]
     Trace,
     Box,
+    Text,
+    TextPoints,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -66,12 +79,30 @@ struct PromptFields {
     #[serde(default)]
     prompt_mode: PromptMode,
     box_prompt: Option<BoxField>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    prompt_text: Option<std::sync::Arc<str>>,
 }
 
 impl TryFrom<PromptFields> for PromptSelection {
     type Error = &'static str;
     fn try_from(fields: PromptFields) -> Result<Self, Self::Error> {
+        if matches!(fields.prompt_mode, PromptMode::Trace | PromptMode::Box)
+            && fields.prompt_text.is_some()
+        {
+            return Err("prompt_text requires text or text_points mode");
+        }
         match (fields.prompt_mode, fields.box_prompt) {
+            (PromptMode::Text | PromptMode::TextPoints, Some(_)) => {
+                Err("text modes cannot include a box_prompt")
+            }
+            (mode @ (PromptMode::Text | PromptMode::TextPoints), None) => {
+                let text = fields.prompt_text.ok_or("text modes require prompt_text")?;
+                Ok(if matches!(mode, PromptMode::Text) {
+                    Self::Text(text)
+                } else {
+                    Self::TextPoints(text)
+                })
+            }
             (PromptMode::Trace, None) => Ok(Self::Trace),
             (PromptMode::Trace, Some(_)) => Err("trace mode cannot include a box_prompt"),
             (PromptMode::Box, None) => Err("box mode requires a box_prompt"),
@@ -92,12 +123,24 @@ impl TryFrom<PromptFields> for PromptSelection {
 impl From<PromptSelection> for PromptFields {
     fn from(selection: PromptSelection) -> Self {
         match selection {
+            PromptSelection::Text(text) => Self {
+                prompt_mode: PromptMode::Text,
+                prompt_text: Some(text),
+                box_prompt: None,
+            },
+            PromptSelection::TextPoints(text) => Self {
+                prompt_mode: PromptMode::TextPoints,
+                prompt_text: Some(text),
+                box_prompt: None,
+            },
             PromptSelection::Trace => Self {
                 prompt_mode: PromptMode::Trace,
+                prompt_text: None,
                 box_prompt: None,
             },
             PromptSelection::Box(bounds) => Self {
                 prompt_mode: PromptMode::Box,
+                prompt_text: None,
                 box_prompt: Some(BoxField {
                     frame_index: 0,
                     bounds: *bounds,
@@ -149,6 +192,16 @@ impl ProcessRequest {
                 || self.input_window.is_some())
         {
             return Err(AppError::bad_request("Polar DP uses per-frame trace points and a frame-based radius; select ImagePredictor with trace prompts, no max prompt gap and no adaptive input window"));
+        }
+        if let Some(concept) = self.prompt.concept() {
+            if !matches!(self.model_type.as_str(), "medical_sam3" | "sam3") {
+                return Err(AppError::bad_request(
+                    "Text prompting requires SAM3 or Medical SAM3",
+                ));
+            }
+            if concept.trim().is_empty() {
+                return Err(AppError::bad_request("Enter a nonempty text concept"));
+            }
         }
         if let Some(options) = self.input_window {
             options.validate()?;

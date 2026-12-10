@@ -353,7 +353,7 @@ async fn prepared_prompts_feed_both_adapters_and_exact_overlay_without_changing_
                 prompt.points()[0].kind,
                 PointPromptKind::Positive(_)
             ));
-            let session = build_session_prompt(prompt, 64, 64);
+            let session = build_session_prompt(prompt, None, 64, 64);
             let geometry =
                 build_geometry_prompt(prompt.points(), 64, 64, &candle_core::Device::Cpu).unwrap();
             let labels = vec![1];
@@ -366,6 +366,7 @@ async fn prepared_prompts_feed_both_adapters_and_exact_overlay_without_changing_
 
         let mut masks = vec![
             FrameMask {
+                encoding: Default::default(),
                 width: 64,
                 height: 64,
                 pixels: vec![255; 64 * 64]
@@ -570,11 +571,13 @@ async fn save_masks_delivers_primary_and_requested_overlay_to_windows_host() {
             .expect("prepare input");
         let mut masks = vec![
             FrameMask {
+                encoding: Default::default(),
                 width: 4,
                 height: 2,
                 pixels: vec![0; 8],
             },
             FrameMask {
+                encoding: Default::default(),
                 width: 4,
                 height: 2,
                 pixels: vec![255; 8],
@@ -658,6 +661,7 @@ async fn save_masks_propagates_host_delivery_failure_and_retains_volume_output()
         .expect("prepare input");
     let mut masks = vec![
         FrameMask {
+            encoding: Default::default(),
             width: 4,
             height: 2,
             pixels: vec![255; 8]
@@ -718,11 +722,13 @@ async fn validate_video_masks_accepts_expected_frame_count_and_geometry() {
         .expect("prepare pipeline input");
     let masks = vec![
         FrameMask {
+            encoding: Default::default(),
             width: 4,
             height: 2,
             pixels: vec![0; 8],
         },
         FrameMask {
+            encoding: Default::default(),
             width: 4,
             height: 2,
             pixels: vec![255; 8],
@@ -748,6 +754,7 @@ async fn validate_video_masks_rejects_frame_count_geometry_and_pixels() {
 
     let frame_count_error = validate_video_masks(
         &[FrameMask {
+            encoding: Default::default(),
             width: 4,
             height: 2,
             pixels: vec![0; 8],
@@ -765,11 +772,13 @@ async fn validate_video_masks_rejects_frame_count_geometry_and_pixels() {
     let geometry_error = validate_video_masks(
         &[
             FrameMask {
+                encoding: Default::default(),
                 width: 3,
                 height: 2,
                 pixels: vec![0; 6],
             },
             FrameMask {
+                encoding: Default::default(),
                 width: 4,
                 height: 2,
                 pixels: vec![0; 8],
@@ -786,11 +795,13 @@ async fn validate_video_masks_rejects_frame_count_geometry_and_pixels() {
     let pixel_error = validate_video_masks(
         &[
             FrameMask {
+                encoding: Default::default(),
                 width: 4,
                 height: 2,
                 pixels: vec![0; 7],
             },
             FrameMask {
+                encoding: Default::default(),
                 width: 4,
                 height: 2,
                 pixels: vec![0; 8],
@@ -861,6 +872,7 @@ async fn cleanup_applies_to_both_predictors_before_primary_and_overlay_delivery(
             let prepared = prepare(&fixture.state, &request).await.unwrap();
             let mut masks = vec![
                 FrameMask {
+                    encoding: Default::default(),
                     width: 4,
                     height: 2,
                     pixels: vec![255, 0, 0, 0, 0, 0, 0, 255],
@@ -930,6 +942,7 @@ async fn repair_delivers_report_overlay_and_optional_stack_after_cleanup_for_bot
                 });
                 let prepared = prepare(&fixture.state, &request).await.unwrap();
                 let mut accepted = FrameMask {
+                    encoding: Default::default(),
                     width: 41,
                     height: 41,
                     pixels: vec![0; 41 * 41],
@@ -940,6 +953,7 @@ async fn repair_delivers_report_overlay_and_optional_stack_after_cleanup_for_bot
                     }
                 }
                 let flooded = FrameMask {
+                    encoding: Default::default(),
                     width: 41,
                     height: 41,
                     pixels: vec![255; 41 * 41],
@@ -949,6 +963,7 @@ async fn repair_delivers_report_overlay_and_optional_stack_after_cleanup_for_bot
                     flooded.clone(),
                     accepted.clone(),
                     FrameMask {
+                        encoding: Default::default(),
                         width: 41,
                         height: 41,
                         pixels: vec![0; 41 * 41],
@@ -1157,6 +1172,7 @@ async fn disabled_repair_preserves_mask_bytes_and_delivers_prompt_metadata() {
         let prepared = prepare(&fixture.state, &request).await.unwrap();
         let mut masks = vec![
             FrameMask {
+                encoding: Default::default(),
                 width: 4,
                 height: 2,
                 pixels: vec![255, 0, 0, 0, 0, 0, 0, 255]
@@ -1223,6 +1239,7 @@ async fn window_only_and_centerline_jobs_deliver_each_detection_record_once() {
         let prepared = prepare(&fixture.state, &request).await.unwrap();
         let mut masks = vec![
             FrameMask {
+                encoding: Default::default(),
                 width: 4,
                 height: 2,
                 pixels: vec![255, 0, 0, 0, 0, 0, 0, 255]
@@ -1366,6 +1383,7 @@ async fn image_loop_windows_before_encoding_and_preserves_raw_masks_and_prepared
         .await
         .unwrap();
     let mut raw = FrameMask {
+        encoding: Default::default(),
         width: 96,
         height: 96,
         pixels: vec![0; 96 * 96],
@@ -1464,13 +1482,18 @@ async fn frame_zero_box_owns_the_only_model_prompt_and_overlay() {
         panic!("expected exactly one frame-zero box")
     };
     assert!(Arc::ptr_eq(&bounds, prepared_bounds));
-    let submitted =
-        crate::inference::candle_sam3_helpers::build_session_prompt(&prepared.prompts[0], 4, 2);
+    let submitted = crate::inference::candle_sam3_helpers::build_session_prompt(
+        &prepared.prompts[0],
+        None,
+        4,
+        2,
+    );
     assert_eq!(submitted.boxes.unwrap(), [(0.625, 0.5, 0.75, 1.0)]);
     assert_eq!(submitted.box_labels.unwrap(), [1]);
     assert!(submitted.points.is_none() && submitted.point_labels.is_none());
     let mut masks = vec![
         FrameMask {
+            encoding: Default::default(),
             width: 4,
             height: 2,
             pixels: vec![0; 8]
@@ -1565,4 +1588,49 @@ async fn failed_first_frame_transfer_releases_scratch_without_copying_the_whole_
     assert_eq!(transfers.len(), 1);
     let folder = transfers[0].1["files"][0]["targetPath"].as_str().unwrap();
     assert!(!fixture.state.config().plugin_root().join(folder).exists());
+}
+
+#[tokio::test]
+async fn concept_modes_use_only_their_selected_geometry() {
+    use crate::domain::requests::PromptSelection;
+    use crate::inference::candle_sam3_helpers::build_session_prompt;
+    let fixture = VolumeFixture::start(Some(r#"{"annotation_points":[[2,1,1]]}"#), None);
+    let concept: Arc<str> = "posterior salivary duct".into();
+    for predictor in ["ImagePredictor", "VideoPredictor"] {
+        let mut request = sample_request(predictor);
+        request.prompt = PromptSelection::Text(concept.clone());
+        let prepared = prepare(&fixture.state, &request).await.unwrap();
+        assert!(prepared.prompts.iter().all(|p| p.points().is_empty()));
+        if predictor == "VideoPredictor" {
+            assert_eq!(prepared.prompts.len(), 1);
+            let seed = &prepared.prompts[0];
+            let session = build_session_prompt(seed, Some(&concept), 4, 2);
+            assert_eq!(seed.frame_index(), 0);
+            assert_eq!(session.text.as_deref(), Some(concept.as_ref()));
+            assert!(session.points.is_none() && session.boxes.is_none());
+        }
+
+        request.prompt = PromptSelection::TextPoints(concept.clone());
+        let prepared = prepare(&fixture.state, &request).await.unwrap();
+        assert_eq!(prepared.prompts.len(), 2);
+        let second = build_session_prompt(&prepared.prompts[1], Some(&concept), 4, 2);
+        assert_eq!(second.text.as_deref(), Some(concept.as_ref()));
+        assert_eq!(second.points.as_deref(), Some(&[(0.5, 0.5)][..]));
+        assert!(second.boxes.is_none());
+    }
+}
+
+#[tokio::test]
+async fn combined_prompt_does_not_substitute_default_points_for_missing_annotations() {
+    use crate::domain::requests::PromptSelection;
+    let fixture = VolumeFixture::start(None, None);
+    let mut request = sample_request("VideoPredictor");
+    request.prompt = PromptSelection::TextPoints("duct".into());
+    assert!(prepare(&fixture.state, &request)
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("requires embedded"));
+    request.prompt = PromptSelection::Text("duct".into());
+    assert!(prepare(&fixture.state, &request).await.is_ok());
 }

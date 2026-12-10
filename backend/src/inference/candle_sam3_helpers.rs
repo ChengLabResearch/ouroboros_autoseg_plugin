@@ -4,7 +4,7 @@ use candle_nn::ops;
 use crate::{
     error::AppError,
     imaging::tiff_io::ImageFrame,
-    inference::image::{FrameMask, PointPrompt},
+    inference::image::{FrameMask, MaskEncoding, PointPrompt},
 };
 
 /// Convert an `ImageFrame` (u8 pixels, HWC layout) to a float CHW tensor in [0, 1].
@@ -90,6 +90,7 @@ pub fn build_geometry_prompt(
 /// All points are retained; the video runtime owns its configured encoder cap.
 pub fn build_session_prompt(
     frame: &crate::inference::video::VideoFramePrompt,
+    concept: Option<&str>,
     frame_width: usize,
     frame_height: usize,
 ) -> sam3::SessionPrompt {
@@ -112,7 +113,7 @@ pub fn build_session_prompt(
     }
     let prompts = frame.points();
     sam3::SessionPrompt {
-        text: None,
+        text: concept.map(str::to_owned),
         points: (!prompts.is_empty()).then(|| {
             prompts
                 .iter()
@@ -181,6 +182,7 @@ pub fn threshold_mask_logits_to_frame(
         .flat_map(|row| row.iter().map(|&v| if v > 0.5 { 255 } else { 0 }))
         .collect();
     Ok(FrameMask {
+        encoding: MaskEncoding::Foreground,
         width: out_width,
         height: out_height,
         pixels,
@@ -212,51 +214,56 @@ pub fn first_frame_dimensions(frames_dir: &std::path::Path) -> Result<(usize, us
     Ok((img.width() as usize, img.height() as usize))
 }
 
-/// Extract a binary `FrameMask` from the union of all tracked objects on a
-/// single video frame.  The `masks` tensor on each `ObjectFrameOutput` holds
-/// probability values; pixels where any object's probability > 0.5 become 255.
+/// Rasterize visible Candle objects. Label zero is background and label N + 1
+/// represents Candle object N throughout the stack, even across absent frames.
 pub fn video_frame_to_mask(
     objects: &[sam3::ObjectFrameOutput],
     out_width: usize,
     out_height: usize,
 ) -> Result<FrameMask, AppError> {
-    if objects.is_empty() {
-        return Ok(FrameMask {
-            width: out_width,
-            height: out_height,
-            pixels: vec![0u8; out_width * out_height],
-        });
-    }
-    // Merge masks from all tracked objects (union).
-    let n = out_width * out_height;
-    let mut merged = vec![0.0f32; n];
+    let mut pixels = vec![0; out_width * out_height];
+    let mut best = vec![0.5f32; pixels.len()];
     for obj in objects {
-        let probs_2d = obj
-            .masks
-            .squeeze(0)
-            .or_else(|_| obj.masks.i(0))
-            .and_then(|t| t.squeeze(0).or_else(|_| Ok(t)))
-            .and_then(|t| {
-                t.upsample_bilinear2d(out_height, out_width, false)
-                    .or_else(|_| Ok(t))
-            })
-            .map_err(|e: candle_core::Error| AppError::internal(e.to_string()))?;
-        let flat = probs_2d
-            .flatten_all()
-            .map_err(|e| AppError::internal(e.to_string()))?
-            .to_vec1::<f32>()
-            .map_err(|e| AppError::internal(e.to_string()))?;
-        for (dst, src) in merged.iter_mut().zip(flat.iter()) {
-            if *src > *dst {
-                *dst = *src;
+        let label = u8::try_from(obj.obj_id)
+            .ok()
+            .and_then(|id| id.checked_add(1))
+            .ok_or_else(|| {
+                AppError::upstream(format!(
+                    "Candle object ID {} exceeds the 8-bit TIFF label range",
+                    obj.obj_id
+                ))
+            })?;
+        let dims = obj.masks.dims();
+        let (height, width) = match dims {
+            [h, w] | [1, h, w] | [1, 1, h, w] => (*h, *w),
+            _ => {
+                return Err(AppError::upstream(format!(
+                    "Expected one mask plane for object {}, got {dims:?}",
+                    obj.obj_id
+                )))
+            }
+        };
+        let probabilities = (|| -> candle_core::Result<_> {
+            let map = obj.masks.to_dtype(DType::F32)?;
+            let map = if (height, width) == (out_height, out_width) {
+                map
+            } else {
+                map.reshape((1, 1, height, width))?
+                    .force_contiguous()?
+                    .upsample_bilinear2d(out_height, out_width, false)?
+            };
+            map.flatten_all()?.to_vec1::<f32>()
+        })()
+        .map_err(|e| AppError::upstream(e.to_string()))?;
+        for ((pixel, maximum), probability) in pixels.iter_mut().zip(&mut best).zip(probabilities) {
+            if probability > *maximum || (probability == *maximum && label < *pixel) {
+                *maximum = probability;
+                *pixel = label;
             }
         }
     }
-    let pixels: Vec<u8> = merged
-        .iter()
-        .map(|&v| if v > 0.5 { 255 } else { 0 })
-        .collect();
     Ok(FrameMask {
+        encoding: MaskEncoding::ObjectLabels,
         width: out_width,
         height: out_height,
         pixels,

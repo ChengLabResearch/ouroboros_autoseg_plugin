@@ -46,8 +46,27 @@ impl PointPrompt {
     }
 }
 
+/// Interpretation of nonzero values at the predictor output boundary.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum MaskEncoding {
+    #[default]
+    Foreground,
+    ObjectLabels,
+}
+
+impl MaskEncoding {
+    /// Component identity used by trace selection and dropout repair.
+    pub(crate) fn label(self, pixel: u8) -> u8 {
+        match self {
+            Self::Foreground if pixel != 0 => 255,
+            _ => pixel,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct FrameMask {
+    pub encoding: MaskEncoding,
     pub width: usize,
     pub height: usize,
     pub pixels: Vec<u8>,

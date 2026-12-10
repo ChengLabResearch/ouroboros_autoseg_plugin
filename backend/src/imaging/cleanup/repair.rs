@@ -258,6 +258,7 @@ pub fn repair_inconsistent_frames(
     for frame_index in 0..masks.len() {
         let (previous, current) = masks.split_at_mut(frame_index);
         let raw = FrameMask {
+            encoding: current[0].encoding,
             width: current[0].width,
             height: current[0].height,
             pixels: std::mem::take(&mut current[0].pixels),
@@ -321,6 +322,11 @@ pub(crate) fn repair_classified_frames(
         let following = (next < masks.len()).then_some(next);
         match (previous, following) {
             (Some(left), Some(right)) => {
+                let label = masks[left].foreground_label();
+                if label != masks[right].foreground_label() {
+                    // A dropout between different objects has no unambiguous identity.
+                    continue;
+                }
                 // Both fields stay in the native pixel coordinates; keep only this bracket.
                 let left_field = signed_distances(&masks[left]);
                 let right_field = signed_distances(&masks[right]);
@@ -340,10 +346,12 @@ pub(crate) fn repair_classified_frames(
                         .map(|(&left, &right)| left_weight * left + right_weight * right > 0.0)
                         .collect();
                     let estimate = Estimate::new(foreground, masks[left].width, masks[left].height);
-                    report.frames[frame_index].repair = estimate.apply_to(&mut masks[frame_index]);
+                    report.frames[frame_index].repair =
+                        estimate.apply_to(&mut masks[frame_index], label);
                 }
             }
             (Some(anchor), None) | (None, Some(anchor)) => {
+                let label = masks[anchor].foreground_label();
                 let estimate = Estimate::new(
                     masks[anchor]
                         .pixels
@@ -360,7 +368,8 @@ pub(crate) fn repair_classified_frames(
                     {
                         continue;
                     }
-                    report.frames[frame_index].repair = estimate.apply_to(&mut masks[frame_index]);
+                    report.frames[frame_index].repair =
+                        estimate.apply_to(&mut masks[frame_index], label);
                 }
             }
             (None, None) => {} // No accepted estimate exists; retain selected components and flags.
@@ -416,6 +425,18 @@ struct Estimate {
     area: usize,
 }
 
+impl FrameMask {
+    /// The trace selector keeps a single connected component of a single label.
+    fn foreground_label(&self) -> u8 {
+        self.pixels
+            .iter()
+            .copied()
+            .find(|&pixel| pixel != 0)
+            .map(|pixel| self.encoding.label(pixel))
+            .unwrap_or(0)
+    }
+}
+
 impl Estimate {
     fn new(foreground: Vec<bool>, width: usize, height: usize) -> Self {
         let area = foreground.iter().filter(|&&inside| inside).count();
@@ -427,7 +448,11 @@ impl Estimate {
         }
     }
 
-    fn apply_to(&self, mask: &mut FrameMask) -> FrameRepairAction {
+    fn apply_to(&self, mask: &mut FrameMask, anchor_label: u8) -> FrameRepairAction {
+        let observed = mask.foreground_label();
+        if observed != 0 && observed != anchor_label {
+            return FrameRepairAction::Kept;
+        }
         let retained = mask
             .pixels
             .iter()
@@ -436,7 +461,7 @@ impl Estimate {
             .count();
         if (retained as f64) * 10.0 < (self.area as f64) * 3.0 {
             for (pixel, &inside) in mask.pixels.iter_mut().zip(&self.foreground) {
-                *pixel = if inside { 255 } else { 0 };
+                *pixel = if inside { anchor_label } else { 0 };
             }
             return FrameRepairAction::Replaced;
         }

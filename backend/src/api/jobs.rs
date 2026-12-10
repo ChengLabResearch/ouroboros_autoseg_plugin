@@ -14,11 +14,25 @@ use crate::{
     services::runner,
 };
 
+#[derive(serde::Deserialize)]
+pub struct ConceptInput {
+    prompt_text: String,
+}
+
+pub async fn prompt_tokens(
+    Json(input): Json<ConceptInput>,
+) -> Result<Json<crate::inference::text::TokenBudget>, AppError> {
+    Ok(Json(crate::inference::text::count(&input.prompt_text)?))
+}
+
 pub async fn process_stack(
     State(state): State<AppState>,
     Json(request): Json<ProcessRequest>,
 ) -> Result<Json<JobSubmissionResponse>, AppError> {
     request.validate()?;
+    if let Some(text) = request.prompt.concept() {
+        crate::inference::text::checked_encoding(text)?;
+    }
     if matches!(
         request.prompt,
         crate::domain::requests::PromptSelection::Box(_)

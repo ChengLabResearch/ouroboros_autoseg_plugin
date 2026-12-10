@@ -113,3 +113,14 @@ Draw Prompts outlines the submitted rectangle on frame 0 of the annotation overl
 Box jobs load the tokenizer shipped with the backend image. To rebuild the asset
 from OpenAI CLIP, run `python3 backend/scripts/generate_clip_tokenizer.py` and
 verify it with `(cd backend/assets && sha256sum --check tokenizer.sha256)`.
+
+## Text prompting
+
+For `ImagePredictor` or `VideoPredictor`, supply `"prompt_mode": "text"` or
+`"prompt_mode": "text_points"` with `"prompt_text": "posterior salivary duct"`.
+Both modes exclude `box_prompt`. The prompt sidecar and job log retain the
+submitted text. POST the same `prompt_text` to `/prompt-tokens` to obtain the
+CLIP content-token count and limit. Over-budget submissions return HTTP 400
+with both numbers.
+
+See the [predictor schedules and video TIFF label mapping](../../README.md#text-concepts-and-video-labels).

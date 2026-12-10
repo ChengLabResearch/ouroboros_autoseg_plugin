@@ -27,11 +27,13 @@ async fn write_mask_stack_creates_multipage_tiff() {
     let output_path = root.join("mask-stack.tif");
     let masks = vec![
         FrameMask {
+            encoding: Default::default(),
             width: 2,
             height: 2,
             pixels: vec![0, 255, 1, 2],
         },
         FrameMask {
+            encoding: Default::default(),
             width: 2,
             height: 2,
             pixels: vec![3, 4, 5, 6],
@@ -61,11 +63,13 @@ async fn write_mask_stack_rejects_inconsistent_geometry() {
         &output_path,
         &[
             FrameMask {
+                encoding: Default::default(),
                 width: 2,
                 height: 2,
                 pixels: vec![0, 1, 2, 3],
             },
             FrameMask {
+                encoding: Default::default(),
                 width: 3,
                 height: 1,
                 pixels: vec![0, 1, 2],
@@ -87,11 +91,13 @@ async fn write_annotation_overlay_stack_preserves_source_masks_and_marks_points(
     let output_path = root.join("mask-overlay.tif");
     let masks = vec![
         FrameMask {
+            encoding: Default::default(),
             width: 5,
             height: 5,
             pixels: vec![0; 25],
         },
         FrameMask {
+            encoding: Default::default(),
             width: 5,
             height: 5,
             pixels: vec![0; 25],
@@ -130,6 +136,7 @@ async fn write_annotation_overlay_stack_marks_only_added_prompt_frames_with_holl
     let output_path = root.path().join("gap-overlay.tif");
     let masks = vec![
         FrameMask {
+            encoding: Default::default(),
             width: 9,
             height: 9,
             pixels: vec![0; 81]
@@ -193,6 +200,7 @@ async fn overlay_uses_every_prepared_point_with_its_original_kind_and_frame() {
     let root = tempfile::tempdir().expect("overlay fixture");
     let masks = vec![
         FrameMask {
+            encoding: Default::default(),
             width: 24,
             height: 24,
             pixels: vec![255; 24 * 24],
@@ -307,11 +315,13 @@ async fn overlay_without_prepared_prompts_is_byte_identical_to_primary_stack() {
     let overlay_path = root.path().join("overlay.tif");
     let masks = vec![
         FrameMask {
+            encoding: Default::default(),
             width: 2,
             height: 2,
             pixels: vec![0, 255, 255, 0],
         },
         FrameMask {
+            encoding: Default::default(),
             width: 2,
             height: 2,
             pixels: vec![255, 0, 0, 255],
@@ -334,6 +344,7 @@ async fn repair_markers_follow_report_actions_without_requiring_frame_prompts() 
     let root = tempfile::tempdir().expect("overlay fixture");
     let masks = vec![
         FrameMask {
+            encoding: Default::default(),
             width: 8,
             height: 8,
             pixels: vec![0; 64]
@@ -444,6 +455,7 @@ async fn report_without_repairs_leaves_existing_prompt_overlay_byte_identical() 
     let report_path = root.path().join("report.tif");
     let masks = vec![
         FrameMask {
+            encoding: Default::default(),
             width: 8,
             height: 8,
             pixels: vec![255; 64]
@@ -490,6 +502,7 @@ async fn window_rectangles_follow_report_bounds_below_prompt_and_repair_markers(
     let root = tempfile::tempdir().expect("overlay fixture");
     let masks = vec![
         FrameMask {
+            encoding: Default::default(),
             width: 10,
             height: 10,
             pixels: vec![255; 100]
@@ -609,6 +622,7 @@ async fn window_overlay_rejects_missing_frame_records() {
     let root = tempfile::tempdir().expect("overlay fixture");
     let target = root.path().join("incomplete.tif");
     let masks = vec![FrameMask {
+        encoding: Default::default(),
         width: 2,
         height: 2,
         pixels: vec![0; 4],

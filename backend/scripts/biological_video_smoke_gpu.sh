@@ -540,8 +540,8 @@ with tifffile.TiffFile(sys.argv[2]) as tif:
         if values.dtype != "uint8":
             raise SystemExit(f"output page {index} has dtype {values.dtype}, expected uint8")
         unique = set(int(value) for value in numpy.unique(values))
-        if not unique.issubset({0, 255}):
-            raise SystemExit(f"output page {index} is not binary: {sorted(unique)!r}")
+        if not unique.issubset({0, 1}):
+            raise SystemExit(f"output page {index} has labels outside background and the single trace object: {sorted(unique)!r}")
 print(f"[smoke] output geometry verified: frames={output[0]}, height={output[1]}, width={output[2]}")
 PY
 

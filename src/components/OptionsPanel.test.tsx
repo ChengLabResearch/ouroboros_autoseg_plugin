@@ -305,3 +305,23 @@ it('switches from a video box to checkpoint-free per-frame trace segmentation', 
         overlay_annotation_points: true,
     }));
 });
+
+describe('text concept prompts', () => {
+    it.each(['text', 'text_points'])('submits the exact concept in %s mode for either predictor', mode => {
+        const panel = form();
+        panel.change('prompt-mode', mode);
+        expect(panel.control('Run Segmentation').disabled).toBe(true);
+        panel.change('prompt-text', 'posterior salivary duct');
+        for (const predictor of ['ImagePredictor', 'VideoPredictor']) {
+            panel.change('predictor', predictor);
+            expect(panel.control('Run Segmentation').disabled).toBe(false);
+            panel.control('Run Segmentation').onClick?.();
+            const settings = panel.onSubmit.mock.lastCall?.[0];
+            expect(settings).toMatchObject({ prompt_mode: mode, prompt_text: 'posterior salivary duct', predictor_type: predictor });
+            expect(settings).not.toHaveProperty('box_prompt');
+        }
+        panel.change('model', 'polar_dp');
+        panel.control('Run Segmentation').onClick?.();
+        expect(panel.onSubmit.mock.lastCall?.[0]).not.toHaveProperty('prompt_text');
+    });
+});

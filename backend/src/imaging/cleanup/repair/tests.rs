@@ -52,6 +52,7 @@ fn prepared_classifications_are_consumed_by_cleanup_and_repair_without_remeasure
     let raw = vec![
         valid.clone(),
         FrameMask {
+            encoding: Default::default(),
             width: 40,
             height: 40,
             pixels: vec![255; 1600],
@@ -171,6 +172,7 @@ fn valid_anchor_after_a_flood_is_recovered_without_changing_its_mask() {
     let mut valid = frame(31, 31, &rectangle(13, 13, 5, 5));
     valid.pixels[15 * 31 + 15] = 1;
     let flood = FrameMask {
+        encoding: Default::default(),
         width: 31,
         height: 31,
         pixels: vec![255; 31 * 31],
@@ -393,7 +395,10 @@ fn clipping_preserves_original_detail_and_replacement_cutoff_is_strictly_thirty_
     );
     let mut detailed = frame(64, 48, &rectangle(20, 20, 26, 1));
     detailed.pixels[20 * 64 + 22] = 1;
-    assert_eq!(estimate.apply_to(&mut detailed), FrameRepairAction::Clipped);
+    assert_eq!(
+        estimate.apply_to(&mut detailed, 255),
+        FrameRepairAction::Clipped
+    );
     assert_eq!(detailed.pixels[20 * 64 + 22], 1);
     assert_eq!(
         detailed.pixels[20 * 64 + 30],
@@ -408,7 +413,7 @@ fn clipping_preserves_original_detail_and_replacement_cutoff_is_strictly_thirty_
     ] {
         let mut mask = frame(64, 48, &rectangle(20, 20, count, 1));
         let original = mask.pixels.clone();
-        assert_eq!(estimate.apply_to(&mut mask), action);
+        assert_eq!(estimate.apply_to(&mut mask, 255), action);
         if count == 3 {
             assert_eq!(mask.pixels, original);
         } else {
@@ -421,9 +426,12 @@ fn clipping_preserves_original_detail_and_replacement_cutoff_is_strictly_thirty_
 fn empty_estimate_uses_literal_empty_intersection_and_records_actual_changes() {
     let estimate = Estimate::new(vec![false; 7 * 7], 7, 7);
     let mut empty = frame(7, 7, &[]);
-    assert_eq!(estimate.apply_to(&mut empty), FrameRepairAction::Kept);
+    assert_eq!(estimate.apply_to(&mut empty, 255), FrameRepairAction::Kept);
     let mut nonempty = frame(7, 7, &[(3, 3)]);
-    assert_eq!(estimate.apply_to(&mut nonempty), FrameRepairAction::Clipped);
+    assert_eq!(
+        estimate.apply_to(&mut nonempty, 255),
+        FrameRepairAction::Clipped
+    );
     assert!(nonempty.pixels.iter().all(|&pixel| pixel == 0));
 }
 
@@ -464,6 +472,7 @@ fn leading_internal_three_frame_and_trailing_runs_clip_using_accepted_estimates(
     left.pixels[19 * 64 + 21] = 1;
     let right = frame(64, 40, &rectangle(21, 18, 3, 3));
     let flood = FrameMask {
+        encoding: Default::default(),
         width: 64,
         height: 40,
         pixels: vec![255; 64 * 40],
@@ -568,6 +577,7 @@ fn repair_rejects_incompatible_frame_geometry_before_mutation() {
     for other in [
         frame(8, 7, &[]),
         FrameMask {
+            encoding: Default::default(),
             width: 7,
             height: 7,
             pixels: vec![0; 3],
@@ -577,4 +587,27 @@ fn repair_rejects_incompatible_frame_geometry_before_mutation() {
         assert!(repair_inconsistent_frames(&mut masks, &trace(0.0, 0.0)).is_err());
         assert_eq!(masks[0].pixels, original.pixels);
     }
+}
+
+#[test]
+fn touching_labels_stay_separate_and_dropout_repair_inherits_anchor_identity() {
+    let mut anchor = frame(7, 7, &[]);
+    anchor.encoding = crate::inference::image::MaskEncoding::ObjectLabels;
+    let missing = anchor.clone();
+    anchor.pixels[3 * 7 + 3] = 7;
+    anchor.pixels[3 * 7 + 4] = 2;
+    let mut masks = vec![anchor.clone(), missing.clone(), anchor.clone()];
+    repair_inconsistent_frames(&mut masks, &trace(3., 3.)).unwrap();
+    for mask in &masks {
+        assert_eq!(mask.pixels[3 * 7 + 3], 7);
+        assert_eq!(mask.pixels[3 * 7 + 4], 0);
+    }
+
+    let mut right = anchor.clone();
+    right.pixels[3 * 7 + 3] = 3;
+    let mut masks = vec![anchor, missing, right];
+    let report = repair_inconsistent_frames(&mut masks, &trace(3., 3.)).unwrap();
+    assert!(report.frames[1].is_flagged());
+    assert_eq!(report.frames[1].repair, FrameRepairAction::Kept);
+    assert!(masks[1].pixels.iter().all(|&v| v == 0));
 }

@@ -2,7 +2,7 @@ use candle_core::{Device, Tensor};
 
 use crate::{
     imaging::{annotations::AnnotationOrigin, tiff_io::ImageFrame},
-    inference::image::PointPrompt,
+    inference::image::{MaskEncoding, PointPrompt},
 };
 
 use super::{
@@ -118,6 +118,7 @@ fn image_and_video_adapters_preserve_mixed_point_labels_and_order() {
             frame_index: 0,
             points: points.clone(),
         },
+        None,
         400,
         200,
     );
@@ -144,6 +145,7 @@ fn build_session_prompt_empty_points_preserves_empty_boundary() {
             frame_index: 0,
             points: vec![],
         },
+        None,
         100,
         100,
     );
@@ -260,14 +262,42 @@ fn video_frame_to_mask_empty_objects_returns_zeros() {
     assert_eq!(mask.pixels, vec![0u8; 16]);
 }
 
-#[test]
-fn video_frame_to_mask_single_all_positive_object() {
-    // Build a fake ObjectFrameOutput with a 1×1 probability tensor close to 1.
-    // We can't construct ObjectFrameOutput directly (fields are pub but
-    // `from_grounding` is pub(super)).  Instead test the helper with a
-    // GroundingOutput-derived stub via the public constructor path.
-    // Since direct construction isn't available without internal access,
-    // we test video_frame_to_mask via the FrameMask contract on empty objects.
-    // Full round-trip coverage is in integration tests.
-    let _ = video_frame_to_mask(&[], 2, 2).unwrap(); // smoke: no panic
+#[tokio::test]
+async fn video_tiff_preserves_object_ids_across_overlap_absence_and_output_order() {
+    use crate::imaging::{output::write_mask_stack, tiff_io::read_volume_frames};
+    fn object(id: u32, probabilities: [f32; 4]) -> sam3::ObjectFrameOutput {
+        let masks = Tensor::from_vec(probabilities.to_vec(), (1, 1, 2, 2), &Device::Cpu).unwrap();
+        let unused = Tensor::new(0f32, &Device::Cpu).unwrap();
+        sam3::ObjectFrameOutput {
+            obj_id: id,
+            masks,
+            mask_logits: unused.clone(),
+            boxes_xyxy: unused.clone(),
+            scores: unused,
+            presence_scores: None,
+            prompt_frame_idx: None,
+            memory_frame_indices: vec![],
+            text_prompt: None,
+            used_explicit_geometry: false,
+            reused_previous_output: false,
+        }
+    }
+    let first = object(0, [0.8, 0.6, 0.8, 0.5]);
+    let later = object(6, [0.0, 0.9, 0.8, 0.4]);
+    let frames = [
+        video_frame_to_mask(&[later.clone(), first.clone()], 2, 2).unwrap(),
+        video_frame_to_mask(std::slice::from_ref(&later), 2, 2).unwrap(),
+        video_frame_to_mask(&[first, later], 2, 2).unwrap(),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tracks.tif");
+    assert!(frames
+        .iter()
+        .all(|frame| frame.encoding == MaskEncoding::ObjectLabels));
+    write_mask_stack(&path, &frames).await.unwrap();
+    let pages = read_volume_frames(&path).await.unwrap();
+    assert_eq!(pages[0].pixels, [1, 7, 1, 0]);
+    assert_eq!(pages[1].pixels, [0, 7, 7, 0]);
+    assert_eq!(pages[2].pixels, pages[0].pixels);
+    assert!(video_frame_to_mask(&[object(255, [1.; 4])], 2, 2).is_err());
 }

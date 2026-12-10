@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use crate::{
     error::AppError,
     imaging::{cleanup::TraceComponentSelector, tiff_io::ImageFrame},
-    inference::image::{FrameMask, PointPrompt},
+    inference::image::{FrameMask, MaskEncoding, PointPrompt},
 };
 
 pub const METHOD: &str = "polar_dp";
@@ -205,6 +205,7 @@ impl PolarDp {
             })
             .collect();
         let mut mask = FrameMask {
+            encoding: MaskEncoding::Foreground,
             width: frame.width,
             height: frame.height,
             pixels,

@@ -7,6 +7,7 @@ pub(super) fn mask(width: usize, height: usize, foreground: &[(usize, usize)]) -
         pixels[y * width + x] = 255;
     }
     FrameMask {
+        encoding: Default::default(),
         width,
         height,
         pixels,
@@ -168,6 +169,7 @@ fn invalid_mask_geometry_fails_before_indexing() {
     for mut frame in [
         mask(0, 0, &[]),
         FrameMask {
+            encoding: Default::default(),
             width: 4,
             height: 2,
             pixels: vec![0; 7],

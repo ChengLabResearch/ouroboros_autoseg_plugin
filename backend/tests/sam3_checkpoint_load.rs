@@ -24,9 +24,7 @@ async fn sam3_medical_checkpoint_load() {
     .expect("checkpoint should load through the production Candle SAM3 source");
 
     let frame = synthetic_frame();
-    let segmenter = CandleSam3ImageSegmenter {
-        handle: Arc::new(handle),
-    };
+    let segmenter = CandleSam3ImageSegmenter::new(Arc::new(handle), None).unwrap();
     let mask = segmenter
         .segment(
             &frame,
