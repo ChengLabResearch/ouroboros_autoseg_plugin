@@ -100,7 +100,7 @@ enum TraceSeedStatus {
     Recovered,
 }
 
-fn validate_mask_geometry(mask: &FrameMask) -> Result<(), AppError> {
+pub(super) fn validate_mask_geometry(mask: &FrameMask) -> Result<(), AppError> {
     // Selection indexes pixels before the TIFF writer can validate them.
     if mask.width == 0
         || mask.height == 0

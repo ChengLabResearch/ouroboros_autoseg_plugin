@@ -3,7 +3,7 @@ use std::path::Path;
 use crate::{
     error::AppError,
     imaging::{
-        cleanup::FrameRepairReport,
+        cleanup::{validate_mask_geometry, FrameRepairReport},
         input_window::InputWindowReport,
         overlay::{draw_overlay_marker, OverlayMarker},
         tiff_io::TiffWriter,
@@ -50,11 +50,7 @@ fn validate_mask_stack(masks: &[FrameMask]) -> Result<(), AppError> {
                 "Mask stack frames must all share the same geometry",
             ));
         }
-        if mask.width.checked_mul(mask.height) != Some(mask.pixels.len()) {
-            return Err(AppError::bad_request(
-                "Mask pixels do not match the declared frame geometry",
-            ));
-        }
+        validate_mask_geometry(mask)?;
     }
     Ok(())
 }
