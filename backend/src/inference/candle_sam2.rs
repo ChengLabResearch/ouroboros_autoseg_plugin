@@ -7,11 +7,10 @@ use async_trait::async_trait;
 
 use crate::{
     error::AppError,
-    imaging::{input_window::SharedInputWindow, tiff_io::ImageFrame},
+    imaging::tiff_io::ImageFrame,
     inference::{
         image::{FrameMask, ImageSegmenter, PointPrompt},
-        video::{FrameProgressCallback, VideoFramePrompt, VideoSegmenter},
-        SegmentationOutput,
+        video::{FrameSink, VideoFramePrompt, VideoSegmenter},
     },
 };
 
@@ -41,13 +40,12 @@ impl ImageSegmenter for CandleSam2ImageSegmenter {
 
 #[async_trait]
 impl VideoSegmenter for CandleSam2VideoSegmenter {
-    async fn segment_video(
+    async fn segment_video<S: FrameSink + 'static>(
         &self,
         _frames_dir: &Path,
         _prompts: Arc<[VideoFramePrompt]>,
-        _input_window: Option<SharedInputWindow>,
-        _progress: Option<FrameProgressCallback>,
-    ) -> Result<SegmentationOutput, AppError> {
+        _sink: S,
+    ) -> Result<S, AppError> {
         Err(AppError::not_implemented(format!(
             "Candle SAM2 video inference is not implemented yet for {}",
             self.checkpoint_path.display()

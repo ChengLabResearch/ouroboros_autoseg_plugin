@@ -7,9 +7,7 @@ use crate::{
 mod distance;
 mod repair;
 
-pub(crate) use repair::{
-    repair_classified_frames, PreparedTraceClassification, TraceFrameClassifier,
-};
+pub(crate) use repair::{recover_anchor, repair_runs, TraceHistory, ANCHOR_RECOVERY_RADIUS};
 pub use repair::{
     repair_inconsistent_frames, FrameFlagReason, FrameRepairAction, FrameRepairFrame,
     FrameRepairReport, FrameRepairRun, FrameRepairSummary,
@@ -17,7 +15,7 @@ pub use repair::{
 
 const SEED_SEARCH_RADIUS: usize = 10;
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct CleanupStats {
     pub frames_changed: usize,
     pub pixels_removed: usize,
@@ -48,12 +46,7 @@ pub fn keep_centerline_components(
     let mut selector = TraceComponentSelector::default();
 
     for (frame_index, mask) in masks.iter_mut().enumerate() {
-        let selection = selector.select(mask, annotation_points, frame_index)?;
-        stats += apply_trace_component(
-            mask,
-            selection.seed_status,
-            selection.component.unwrap_or(&[]).iter().copied(),
-        );
+        stats += selector.keep_frame(mask, annotation_points, frame_index)?;
     }
     Ok(stats)
 }
@@ -107,7 +100,7 @@ enum TraceSeedStatus {
     Recovered,
 }
 
-fn validate_mask_geometry(mask: &FrameMask) -> Result<(), AppError> {
+pub(super) fn validate_mask_geometry(mask: &FrameMask) -> Result<(), AppError> {
     // Selection indexes pixels before the TIFF writer can validate them.
     if mask.width == 0
         || mask.height == 0
@@ -121,6 +114,20 @@ fn validate_mask_geometry(mask: &FrameMask) -> Result<(), AppError> {
 }
 
 impl TraceComponentSelector {
+    fn keep_frame(
+        &mut self,
+        mask: &mut FrameMask,
+        annotation_points: &[AnnotationPoint],
+        frame_index: usize,
+    ) -> Result<CleanupStats, AppError> {
+        let selection = self.select(mask, annotation_points, frame_index)?;
+        Ok(apply_trace_component(
+            mask,
+            selection.seed_status,
+            selection.component.unwrap_or(&[]).iter().copied(),
+        ))
+    }
+
     fn select(
         &mut self,
         mask: &FrameMask,
@@ -203,7 +210,9 @@ impl TraceComponentSelector {
             for yy in y.saturating_sub(1)..=(y + 1).min(mask.height - 1) {
                 for xx in x.saturating_sub(1)..=(x + 1).min(mask.width - 1) {
                     let neighbor = yy * mask.width + xx;
-                    if !self.reached[neighbor] && mask.encoding.label(mask.pixels[neighbor]) == label {
+                    if !self.reached[neighbor]
+                        && mask.encoding.label(mask.pixels[neighbor]) == label
+                    {
                         self.reached[neighbor] = true;
                         self.queue.push(neighbor);
                     }

@@ -10,7 +10,7 @@ use crate::{
 
 use super::{
     annotations::{interpolated_point_for_frame, AnnotationPoint},
-    cleanup::{PreparedTraceClassification, TraceFrameClassifier},
+    cleanup::{FrameRepairFrame, FrameRepairReport, TraceHistory},
     tiff_io::ImageFrame,
 };
 
@@ -71,7 +71,7 @@ pub struct InputWindowFrame {
     pub touches_border: bool,
     /// The shared detector's initial classification, before offline anchor recovery.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) raw_detection: Option<PreparedTraceClassification>,
+    pub(crate) raw_detection: Option<FrameRepairFrame>,
 }
 
 #[derive(Debug, Serialize)]
@@ -127,11 +127,10 @@ pub struct InputWindowController {
     prompts: Arc<[VideoFramePrompt]>,
     frames: Vec<InputWindowFrame>,
     previous_mask: Option<Arc<FrameMask>>,
-    classifier: TraceFrameClassifier,
+    pub(crate) history: TraceHistory,
     /// Proposal from the latest accepted component, distinct from the recorded
     /// input that produced it. Flags hold it; prompts only translate its use.
     accepted_window: Option<PixelBounds>,
-    retain_components: bool,
 }
 
 impl InputWindowController {
@@ -139,7 +138,6 @@ impl InputWindowController {
         options: InputWindowOptions,
         annotations: Arc<[AnnotationPoint]>,
         prompts: Arc<[VideoFramePrompt]>,
-        retain_components: bool,
     ) -> Result<Self, AppError> {
         options.validate()?;
         Ok(Self {
@@ -148,9 +146,8 @@ impl InputWindowController {
             prompts,
             frames: Vec::new(),
             previous_mask: None,
-            classifier: TraceFrameClassifier::default(),
+            history: TraceHistory::default(),
             accepted_window: None,
-            retain_components,
         })
     }
 
@@ -173,13 +170,7 @@ impl InputWindowController {
             ));
         }
         if frame_index == self.frames.len() {
-            if frame_index > 0
-                && self
-                    .frames
-                    .last()
-                    .and_then(|f| f.raw_detection.as_ref())
-                    .is_none()
-            {
+            if self.history.report.frames.len() != frame_index {
                 return Err(AppError::internal(
                     "Input window needs the preceding raw mask before loading the next frame",
                 ));
@@ -192,10 +183,11 @@ impl InputWindowController {
                 }
             }
             let flagged = self
+                .history
+                .report
                 .frames
                 .last()
-                .and_then(|f| f.raw_detection.as_ref())
-                .is_some_and(|f| !f.record.reasons.is_empty());
+                .is_some_and(|record| !record.reasons.is_empty());
             let prompted = self
                 .prompts
                 .binary_search_by_key(&frame_index, |p| p.frame_index())
@@ -272,24 +264,17 @@ impl InputWindowController {
     }
 
     pub fn observe(&mut self, frame_index: usize, mask: Arc<FrameMask>) -> Result<(), AppError> {
-        if self.frames.len() != frame_index + 1 || self.frames[frame_index].raw_detection.is_some()
-        {
+        if self.frames.len() != frame_index + 1 || self.history.report.frames.len() != frame_index {
             return Err(AppError::internal(
                 "Input window raw masks must follow their input frames exactly once",
             ));
         }
-        // The detector selects a component in its own working mask; the shared
-        // raw output remains untouched for scoring and background estimation.
-        let previous = frame_index
-            .checked_sub(1)
-            .and_then(|i| self.frames[i].raw_detection.as_ref())
-            .map(|prepared| (&prepared.component, &prepared.record));
-        let detection =
-            self.classifier
-                .prepare((*mask).clone(), &self.annotations, frame_index, previous)?;
-        if detection.record.reasons.is_empty() {
-            let bounds = PixelBounds::of_mask(&detection.component)
-                .expect("an accepted trace component is nonempty");
+        self.history
+            .observe(&mask, &self.annotations, frame_index)?;
+        if self.history.report.frames[frame_index].reasons.is_empty() {
+            let bounds =
+                PixelBounds::of_mask(self.history.latest.as_ref().expect("observed component"))
+                    .expect("an accepted trace component is nonempty");
             let previous = self.frames[frame_index].bounds;
             let next = PixelBounds {
                 left: bounds
@@ -318,45 +303,41 @@ impl InputWindowController {
             }
             self.accepted_window = Some(next);
         }
-        if !self.retain_components && frame_index > 0 {
-            // Only the preceding selection is needed for online detection.
-            // A requested postpass instead consumes every retained selection.
-            self.frames[frame_index - 1]
-                .raw_detection
-                .as_mut()
-                .expect("preceding observation")
-                .component
-                .pixels = Vec::new();
-        }
-        self.frames[frame_index].raw_detection = Some(detection);
         self.previous_mask = Some(mask);
         Ok(())
     }
 
-    pub fn finish(&mut self) -> Result<InputWindowReport, AppError> {
-        if self
-            .frames
-            .iter()
-            .any(|frame| frame.raw_detection.is_none())
-        {
+    #[cfg(test)]
+    pub(crate) fn finish(&mut self) -> Result<InputWindowReport, AppError> {
+        Ok(self.finish_reporting(false)?.0)
+    }
+
+    pub(crate) fn finish_reporting(
+        &mut self,
+        separate_report: bool,
+    ) -> Result<(InputWindowReport, Option<FrameRepairReport>), AppError> {
+        if self.frames.len() != self.history.report.frames.len() {
             return Err(AppError::internal(
                 "Input window is missing a raw model output",
             ));
         }
         self.previous_mask = None;
+        self.history.latest = None;
         self.accepted_window = None;
-        if !self.retain_components {
-            if let Some(last) = self
-                .frames
-                .last_mut()
-                .and_then(|f| f.raw_detection.as_mut())
-            {
-                last.component.pixels = Vec::new();
-            }
+        let records = separate_report.then(|| std::mem::take(&mut self.history.report));
+        for (frame, record) in self
+            .frames
+            .iter_mut()
+            .zip(self.history.report.frames.drain(..))
+        {
+            frame.raw_detection = Some(record);
         }
-        Ok(InputWindowReport {
-            frames: std::mem::take(&mut self.frames),
-        })
+        Ok((
+            InputWindowReport {
+                frames: std::mem::take(&mut self.frames),
+            },
+            records,
+        ))
     }
 }
 

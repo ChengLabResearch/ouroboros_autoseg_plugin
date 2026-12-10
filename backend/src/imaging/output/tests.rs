@@ -56,6 +56,26 @@ async fn write_mask_stack_creates_multipage_tiff() {
 }
 
 #[tokio::test]
+async fn invalid_empty_frame_preserves_existing_output() {
+    let root = tempfile::tempdir().unwrap();
+    let target = root.path().join("mask.tif");
+    let mut mask = FrameMask {
+        encoding: Default::default(),
+        width: 1,
+        height: 1,
+        pixels: vec![255],
+    };
+    write_mask_stack(&target, std::slice::from_ref(&mask))
+        .await
+        .unwrap();
+    let original = std::fs::read(&target).unwrap();
+    mask.width = 0;
+    mask.pixels.clear();
+    assert!(write_mask_stack(&target, &[mask]).await.is_err());
+    assert_eq!(std::fs::read(&target).unwrap(), original);
+}
+
+#[tokio::test]
 async fn write_mask_stack_rejects_inconsistent_geometry() {
     let root = unique_temp_dir();
     let output_path = root.join("mask-stack.tif");
