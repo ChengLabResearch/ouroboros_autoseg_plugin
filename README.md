@@ -319,18 +319,17 @@ Tagged releases publish two preinstallable plugin artifacts:
 - `auto-segmentation-<tag>-cpu.zip`
 - `auto-segmentation-<tag>-cuda.zip`
 
-The beta.9 plugin release uses these artifact names and image tags:
+The `v0.4.0` release provides the following archives and backend images.
 
-- tag: `v0.4.0-beta.9`
-- CPU asset: `auto-segmentation-v0.4.0-beta.9-cpu.zip`
-- CUDA asset: `auto-segmentation-v0.4.0-beta.9-cuda.zip`
-- CPU backend image: `ghcr.io/chenglabresearch/ouroboros-autoseg-backend:v0.4.0-beta.9`
-- CUDA backend image: `ghcr.io/chenglabresearch/ouroboros-autoseg-backend:v0.4.0-beta.9-cuda`
+| Variant | Plugin archive | Backend image tag |
+| --- | --- | --- |
+| CPU | `auto-segmentation-v0.4.0-cpu.zip` | `ghcr.io/chenglabresearch/ouroboros-autoseg-backend:v0.4.0` |
+| CUDA | `auto-segmentation-v0.4.0-cuda.zip` | `ghcr.io/chenglabresearch/ouroboros-autoseg-backend:v0.4.0-cuda` |
 
-Frame-zero box previews require an Ouroboros desktop build with the
-`copy-first-frame-to-volume` operation added in [Ouroboros #263](https://github.com/ChengLabResearch/ouroboros/pull/263).
+Frame-zero previews require Ouroboros desktop v1.6.3 or later for the
+`copy-first-frame-to-volume` operation. [Ouroboros v1.6.3](https://github.com/ChengLabResearch/ouroboros/releases/tag/v1.6.3)
 
-The beta.9 backend is pinned to Candle SAM3 commit
+The v0.4.0 backend is pinned to Candle SAM3 commit
 `8d762350304f683a35215aa1d2c8d71d845f3be3`.
 
 Both archives unpack to the normal Ouroboros plugin folder layout, including
