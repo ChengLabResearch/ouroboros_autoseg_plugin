@@ -1,7 +1,7 @@
 use std::{
     collections::HashSet,
     fs,
-    io::Write,
+    io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
 };
 
@@ -73,17 +73,6 @@ struct IfdEntry {
     value_field: [u8; 4],
 }
 
-#[derive(Debug, Clone)]
-struct PageLayout {
-    pixel_offset: u32,
-    bits_offset: Option<u32>,
-    description_offset: Option<u32>,
-    description_bytes: Option<Vec<u8>>,
-    ifd_offset: u32,
-    next_ifd_offset: u32,
-    entry_count: u16,
-}
-
 #[derive(Debug, Clone, Copy)]
 enum Endian {
     Little,
@@ -120,140 +109,155 @@ pub(crate) fn write_tiff_pages(path: &Path, pages: &[WritableTiffPage]) -> Resul
             "TIFF output must contain at least one page",
         ));
     }
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-
     for page in pages {
-        validate_writable_page(page)?;
+        validate_writable_page(page.width, page.height, page.channels, &page.pixels)?;
     }
-
-    let mut cursor = 8u32;
-    let mut layouts = Vec::with_capacity(pages.len());
+    let mut writer = TiffWriter::create(path)?;
     for page in pages {
-        let pixel_offset = cursor;
-        cursor = cursor
-            .checked_add(page.pixels.len() as u32)
-            .ok_or_else(|| AppError::bad_request("TIFF output is too large"))?;
-
-        let bits_offset = if page.channels == 3 {
-            let offset = cursor;
-            cursor = cursor
-                .checked_add(6)
-                .ok_or_else(|| AppError::bad_request("TIFF output is too large"))?;
-            Some(offset)
-        } else {
-            None
-        };
-
-        let description_bytes = page.description.as_ref().map(|value| ascii_with_nul(value));
-        let description_offset = if let Some(bytes) = &description_bytes {
-            let offset = cursor;
-            cursor = cursor
-                .checked_add(bytes.len() as u32)
-                .ok_or_else(|| AppError::bad_request("TIFF output is too large"))?;
-            Some(offset)
-        } else {
-            None
-        };
-
-        layouts.push(PageLayout {
-            pixel_offset,
-            bits_offset,
-            description_offset,
-            description_bytes,
-            ifd_offset: 0,
-            next_ifd_offset: 0,
-            entry_count: 0,
-        });
+        writer.append(
+            page.width,
+            page.height,
+            page.channels,
+            &page.pixels,
+            page.description.as_deref(),
+        )?;
     }
+    Ok(())
+}
 
-    for (index, page) in pages.iter().enumerate() {
-        let entry_count = 9
-            + usize::from(page.channels == 3)
-            + usize::from(layouts[index].description_bytes.is_some());
-        layouts[index].entry_count = entry_count as u16;
-        layouts[index].ifd_offset = cursor;
-        cursor = cursor
-            .checked_add(2 + entry_count as u32 * 12 + 4)
-            .ok_or_else(|| AppError::bad_request("TIFF output is too large"))?;
-    }
+/// Classic TIFF with one uncompressed strip per page. Publish the new link
+/// last: a reader opening the file between appends can follow every linked IFD.
+pub(crate) struct TiffWriter {
+    file: fs::File,
+    next_link: u64,
+    strips: Vec<(u32, u32)>,
+}
 
-    for index in 0..layouts.len().saturating_sub(1) {
-        layouts[index].next_ifd_offset = layouts[index + 1].ifd_offset;
-    }
-
-    let mut file = fs::File::create(path)?;
-    file.write_all(b"II")?;
-    file.write_all(&42u16.to_le_bytes())?;
-    file.write_all(&layouts[0].ifd_offset.to_le_bytes())?;
-
-    for page in pages {
-        file.write_all(&page.pixels)?;
-        if page.channels == 3 {
-            for _ in 0..3 {
-                file.write_all(&8u16.to_le_bytes())?;
-            }
+impl TiffWriter {
+    pub(crate) fn create(path: &Path) -> Result<Self, AppError> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
         }
-        if let Some(description) = &page.description {
-            file.write_all(&ascii_with_nul(description))?;
-        }
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .read(true)
+            .write(true)
+            .open(path)?;
+        file.write_all(b"II\x2a\x00\x00\x00\x00\x00")?;
+        Ok(Self {
+            file,
+            next_link: 4,
+            strips: Vec::new(),
+        })
     }
 
-    for (page, layout) in pages.iter().zip(&layouts) {
-        file.write_all(&layout.entry_count.to_le_bytes())?;
-        write_ifd_entry(&mut file, 256, 4, 1, (page.width as u32).to_le_bytes())?;
-        write_ifd_entry(&mut file, 257, 4, 1, (page.height as u32).to_le_bytes())?;
-        let bits_value = if let Some(offset) = layout.bits_offset {
-            offset.to_le_bytes()
+    pub(crate) fn len(&self) -> usize {
+        self.strips.len()
+    }
+
+    pub(crate) fn append(
+        &mut self,
+        width: usize,
+        height: usize,
+        channels: usize,
+        pixels: &[u8],
+        description: Option<&str>,
+    ) -> Result<(), AppError> {
+        validate_writable_page(width, height, channels, pixels)?;
+        let offset = |value: u64| {
+            u32::try_from(value).map_err(|_| AppError::bad_request("TIFF output is too large"))
+        };
+        let start = self.file.seek(SeekFrom::End(0))?;
+        let size = offset(pixels.len() as u64)?;
+        let strip = offset(start)?;
+        let after_pixels = start + u64::from(size);
+        let mut extra = Vec::new();
+        if after_pixels % 2 != 0 {
+            extra.push(0);
+        }
+        let bits = if channels == 3 {
+            let bits = offset(after_pixels + extra.len() as u64)?.to_le_bytes();
+            extra.extend_from_slice(&[8, 0, 8, 0, 8, 0]);
+            bits
         } else {
             inline_short(8)
         };
+        let description = description.map(ascii_with_nul);
+        let mut ifd = Vec::new();
+        let entries = 9 + u16::from(channels == 3) + u16::from(description.is_some());
+        ifd.extend_from_slice(&entries.to_le_bytes());
+        write_ifd_entry(&mut ifd, 256, 4, 1, offset(width as u64)?.to_le_bytes())?;
+        write_ifd_entry(&mut ifd, 257, 4, 1, offset(height as u64)?.to_le_bytes())?;
+        write_ifd_entry(&mut ifd, 258, 3, channels as u32, bits)?;
+        write_ifd_entry(&mut ifd, 259, 3, 1, inline_short(1))?;
         write_ifd_entry(
-            &mut file,
-            258,
-            3,
-            if page.channels == 3 { 3 } else { 1 },
-            bits_value,
-        )?;
-        write_ifd_entry(&mut file, 259, 3, 1, inline_short(1))?;
-        write_ifd_entry(
-            &mut file,
+            &mut ifd,
             262,
             3,
             1,
-            inline_short(if page.channels == 3 { 2 } else { 1 }),
+            inline_short(if channels == 3 { 2 } else { 1 }),
         )?;
-        if let Some(description_offset) = layout.description_offset {
-            write_ifd_entry(
-                &mut file,
-                270,
-                2,
-                layout
-                    .description_bytes
-                    .as_ref()
-                    .map(|value| value.len() as u32)
-                    .unwrap_or_default(),
-                description_offset.to_le_bytes(),
-            )?;
+        if let Some(bytes) = description {
+            let count = offset(bytes.len() as u64)?;
+            let value = if bytes.len() <= 4 {
+                let mut value = [0; 4];
+                value[..bytes.len()].copy_from_slice(&bytes);
+                value
+            } else {
+                let addr = offset(after_pixels + extra.len() as u64)?;
+                extra.extend_from_slice(&bytes);
+                if bytes.len() % 2 != 0 {
+                    extra.push(0);
+                }
+                addr.to_le_bytes()
+            };
+            write_ifd_entry(&mut ifd, 270, 2, count, value)?;
         }
-        write_ifd_entry(&mut file, 273, 4, 1, layout.pixel_offset.to_le_bytes())?;
-        write_ifd_entry(&mut file, 277, 3, 1, inline_short(page.channels as u16))?;
-        write_ifd_entry(&mut file, 278, 4, 1, (page.height as u32).to_le_bytes())?;
-        write_ifd_entry(
-            &mut file,
-            279,
-            4,
-            1,
-            (page.pixels.len() as u32).to_le_bytes(),
-        )?;
-        if page.channels == 3 {
-            write_ifd_entry(&mut file, 284, 3, 1, inline_short(1))?;
+        write_ifd_entry(&mut ifd, 273, 4, 1, strip.to_le_bytes())?;
+        write_ifd_entry(&mut ifd, 277, 3, 1, inline_short(channels as u16))?;
+        write_ifd_entry(&mut ifd, 278, 4, 1, (height as u32).to_le_bytes())?;
+        write_ifd_entry(&mut ifd, 279, 4, 1, size.to_le_bytes())?;
+        if channels == 3 {
+            write_ifd_entry(&mut ifd, 284, 3, 1, inline_short(1))?;
         }
-        file.write_all(&layout.next_ifd_offset.to_le_bytes())?;
+        let ifd_start = offset(after_pixels + extra.len() as u64)?;
+        let next_link = u64::from(ifd_start) + ifd.len() as u64;
+        offset(next_link + 4)?;
+        ifd.extend_from_slice(&0u32.to_le_bytes());
+        self.file.write_all(pixels)?;
+        self.file.write_all(&extra)?;
+        self.file.write_all(&ifd)?;
+        self.file.seek(SeekFrom::Start(self.next_link))?;
+        self.file.write_all(&ifd_start.to_le_bytes())?;
+        self.next_link = next_link;
+        self.strips.push((strip, size));
+        Ok(())
     }
 
-    Ok(())
+    pub(crate) fn overwrite(&mut self, index: usize, pixels: &[u8]) -> Result<(), AppError> {
+        let &(start, size) = self
+            .strips
+            .get(index)
+            .ok_or_else(|| AppError::internal("Missing TIFF page for repair"))?;
+        if size as usize != pixels.len() {
+            return Err(AppError::internal("Repair changed TIFF page size"));
+        }
+        self.file.seek(SeekFrom::Start(start.into()))?;
+        self.file.write_all(pixels)?;
+        Ok(())
+    }
+
+    pub(crate) fn read_pixels(&mut self, index: usize) -> Result<Vec<u8>, AppError> {
+        let &(start, size) = self
+            .strips
+            .get(index)
+            .ok_or_else(|| AppError::internal("Missing TIFF page"))?;
+        self.file.seek(SeekFrom::Start(start.into()))?;
+        let mut pixels = vec![0; size as usize];
+        self.file.read_exact(&mut pixels)?;
+        Ok(pixels)
+    }
 }
 
 fn inspect_volume_sync(path: &Path) -> Result<VolumeInput, AppError> {
@@ -648,23 +652,27 @@ fn decode_page_pixels(parsed: &ParsedTiff, page: &ParsedPage) -> Result<ImageFra
     })
 }
 
-fn validate_writable_page(page: &WritableTiffPage) -> Result<(), AppError> {
-    if page.width == 0 || page.height == 0 {
+fn validate_writable_page(
+    width: usize,
+    height: usize,
+    channels: usize,
+    pixels: &[u8],
+) -> Result<(), AppError> {
+    if width == 0 || height == 0 {
         return Err(AppError::bad_request(
             "TIFF output pages must have non-zero dimensions",
         ));
     }
-    if page.channels != 1 && page.channels != 3 {
+    if channels != 1 && channels != 3 {
         return Err(AppError::bad_request(
             "TIFF output currently supports only grayscale and RGB pages",
         ));
     }
-    let expected_len = page
-        .width
-        .checked_mul(page.height)
-        .and_then(|value| value.checked_mul(page.channels))
+    let expected_len = width
+        .checked_mul(height)
+        .and_then(|value| value.checked_mul(channels))
         .ok_or_else(|| AppError::bad_request("TIFF output page dimensions are too large"))?;
-    if page.pixels.len() != expected_len {
+    if pixels.len() != expected_len {
         return Err(AppError::bad_request(
             "TIFF output page pixels do not match the declared dimensions",
         ));

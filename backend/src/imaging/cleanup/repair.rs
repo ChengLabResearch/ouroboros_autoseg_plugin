@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use serde::Serialize;
 
 use crate::{error::AppError, imaging::annotations::AnnotationPoint, inference::image::FrameMask};
@@ -8,7 +10,7 @@ use super::{
     validate_mask_geometry, CleanupStats, TraceComponentSelector, TraceSeedStatus,
 };
 
-const ANCHOR_RECOVERY_RADIUS: usize = 150;
+pub(crate) const ANCHOR_RECOVERY_RADIUS: usize = 150;
 const MAX_AREA_RATIO: f64 = 1.5;
 const MIN_IOU: f64 = 0.5;
 
@@ -53,7 +55,7 @@ impl FrameRepairFrame {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize)]
 pub struct FrameRepairReport {
     /// One authoritative classification and outcome per input frame, in stack order.
     #[serde(serialize_with = "crate::imaging::serialize_indexed_frames")]
@@ -140,6 +142,48 @@ pub(crate) struct TraceFrameClassifier {
     selector: TraceComponentSelector,
 }
 
+/// Per-frame records own the original detector measurements. Only the latest
+/// selected pixels are needed for the next area/IoU comparison.
+#[derive(Default)]
+pub(crate) struct TraceHistory {
+    classifier: TraceFrameClassifier,
+    pub(crate) report: FrameRepairReport,
+    pub(crate) latest: Option<Arc<FrameMask>>,
+    pub(crate) cleanup_stats: CleanupStats,
+}
+
+impl TraceHistory {
+    /// Plain centre-line cleanup needs only the selector's working buffers.
+    pub(crate) fn keep_frame(
+        &mut self,
+        mask: &mut FrameMask,
+        annotations: &[AnnotationPoint],
+        index: usize,
+    ) -> Result<CleanupStats, AppError> {
+        self.classifier
+            .selector
+            .keep_frame(mask, annotations, index)
+    }
+
+    pub(crate) fn observe(
+        &mut self,
+        raw: &FrameMask,
+        annotations: &[AnnotationPoint],
+        index: usize,
+    ) -> Result<(), AppError> {
+        let selection = self.classifier.prepare(
+            raw.clone(),
+            annotations,
+            index,
+            self.latest.as_deref().zip(self.report.frames.last()),
+        )?;
+        self.report.frames.push(selection.record);
+        self.latest = Some(Arc::new(selection.component));
+        self.cleanup_stats = selection.cleanup_stats;
+        Ok(())
+    }
+}
+
 /// One owner of a raw trace component, its cleanup outcome, and its classification.
 /// Component pixels and cleanup counts stay in memory; reports serialize the record.
 #[derive(Debug, Serialize)]
@@ -149,18 +193,7 @@ pub(crate) struct PreparedTraceClassification {
     #[serde(flatten)]
     pub(crate) record: FrameRepairFrame,
     #[serde(skip)]
-    cleanup_stats: CleanupStats,
-}
-
-impl PreparedTraceClassification {
-    /// Consume this selection without repeating seed recovery or classification.
-    /// Missing seeds retain the raw mask, matching ordinary centre-line cleanup.
-    pub(crate) fn keep_component(self, mask: &mut FrameMask) -> (FrameRepairFrame, CleanupStats) {
-        if self.cleanup_stats.frames_without_seed == 0 {
-            *mask = self.component;
-        }
-        (self.record, self.cleanup_stats)
-    }
+    pub(crate) cleanup_stats: CleanupStats,
 }
 
 impl TraceFrameClassifier {
@@ -308,14 +341,21 @@ pub(crate) fn repair_classified_frames(
         }
     }
     recover_anchors(&mut report);
+    repair_runs(masks, &mut report.frames);
+    Ok(report)
+}
+
+/// Apply the original interpolation and clipping rules to a run including its
+/// available boundary anchors. Indices and gap weights are relative to this slice.
+pub(crate) fn repair_runs(masks: &mut [FrameMask], records: &mut [FrameRepairFrame]) {
     let mut next = 0;
     while next < masks.len() {
-        if !report.frames[next].is_flagged() {
+        if !records[next].is_flagged() {
             next += 1;
             continue;
         }
         let start = next;
-        while next < masks.len() && report.frames[next].is_flagged() {
+        while next < masks.len() && records[next].is_flagged() {
             next += 1;
         }
         let previous = start.checked_sub(1);
@@ -331,7 +371,7 @@ pub(crate) fn repair_classified_frames(
                 let left_field = signed_distances(&masks[left]);
                 let right_field = signed_distances(&masks[right]);
                 for frame_index in start..next {
-                    if report.frames[frame_index]
+                    if records[frame_index]
                         .reasons
                         .contains(&FrameFlagReason::MissingTrace)
                     {
@@ -346,8 +386,7 @@ pub(crate) fn repair_classified_frames(
                         .map(|(&left, &right)| left_weight * left + right_weight * right > 0.0)
                         .collect();
                     let estimate = Estimate::new(foreground, masks[left].width, masks[left].height);
-                    report.frames[frame_index].repair =
-                        estimate.apply_to(&mut masks[frame_index], label);
+                    records[frame_index].repair = estimate.apply_to(&mut masks[frame_index], label);
                 }
             }
             (Some(anchor), None) | (None, Some(anchor)) => {
@@ -362,58 +401,59 @@ pub(crate) fn repair_classified_frames(
                     masks[anchor].height,
                 );
                 for frame_index in start..next {
-                    if report.frames[frame_index]
+                    if records[frame_index]
                         .reasons
                         .contains(&FrameFlagReason::MissingTrace)
                     {
                         continue;
                     }
-                    report.frames[frame_index].repair =
-                        estimate.apply_to(&mut masks[frame_index], label);
+                    records[frame_index].repair = estimate.apply_to(&mut masks[frame_index], label);
                 }
             }
             (None, None) => {} // No accepted estimate exists; retain selected components and flags.
         }
     }
-    Ok(report)
 }
 
 fn recover_anchors(report: &mut FrameRepairReport) {
     for index in 0..report.frames.len() {
-        let frame = &report.frames[index];
-        if frame.reasons.is_empty()
-            || frame.component_area == 0
-            || frame.reasons.contains(&FrameFlagReason::EdgeContact)
-            || frame.reasons.contains(&FrameFlagReason::MissingTrace)
-        {
-            continue;
-        }
-        let first = index.saturating_sub(ANCHOR_RECOVERY_RADIUS);
-        let end = index
-            .saturating_add(ANCHOR_RECOVERY_RADIUS + 1)
-            .min(report.frames.len());
-        // Initial reasons never change. Recovered anchors therefore cannot alter
-        // another candidate's median or make recovery depend on iteration order.
-        let mut accepted = report.frames[first..end]
-            .iter()
-            .filter(|frame| frame.reasons.is_empty())
-            .collect::<Vec<_>>();
-        if accepted.is_empty() {
-            continue;
-        }
-        accepted.sort_unstable_by_key(|frame| frame.component_area);
-        let middle = accepted.len() / 2;
-        let median = if accepted.len() % 2 == 0 {
-            (accepted[middle - 1].component_area as f64 + accepted[middle].component_area as f64)
-                / 2.0
-        } else {
-            accepted[middle].component_area as f64
-        };
-        // Integer-valued areas scaled in f64 preserve inclusive decimal cutoffs.
-        let area = frame.component_area as f64 * 10.0;
-        if area >= median * 7.0 && area <= median * 14.0 {
-            report.frames[index].anchor_recovered = true;
-        }
+        recover_anchor(report, index);
+    }
+}
+
+pub(crate) fn recover_anchor(report: &mut FrameRepairReport, index: usize) {
+    let frame = &report.frames[index];
+    if frame.reasons.is_empty()
+        || frame.component_area == 0
+        || frame.reasons.contains(&FrameFlagReason::EdgeContact)
+        || frame.reasons.contains(&FrameFlagReason::MissingTrace)
+    {
+        return;
+    }
+    let first = index.saturating_sub(ANCHOR_RECOVERY_RADIUS);
+    let end = index
+        .saturating_add(ANCHOR_RECOVERY_RADIUS + 1)
+        .min(report.frames.len());
+    // Initial reasons never change. Recovered anchors therefore cannot alter
+    // another candidate's median or make recovery depend on iteration order.
+    let mut accepted = report.frames[first..end]
+        .iter()
+        .filter(|frame| frame.reasons.is_empty())
+        .collect::<Vec<_>>();
+    if accepted.is_empty() {
+        return;
+    }
+    accepted.sort_unstable_by_key(|frame| frame.component_area);
+    let middle = accepted.len() / 2;
+    let median = if accepted.len() % 2 == 0 {
+        (accepted[middle - 1].component_area as f64 + accepted[middle].component_area as f64) / 2.0
+    } else {
+        accepted[middle].component_area as f64
+    };
+    // Integer-valued areas scaled in f64 preserve inclusive decimal cutoffs.
+    let area = frame.component_area as f64 * 10.0;
+    if area >= median * 7.0 && area <= median * 14.0 {
+        report.frames[index].anchor_recovered = true;
     }
 }
 

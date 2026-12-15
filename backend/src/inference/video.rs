@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use crate::{
     error::AppError,
     imaging::input_window::{PixelBounds, SharedInputWindow},
-    inference::{image::PointPrompt, SegmentationOutput},
+    inference::image::{FrameMask, PointPrompt},
 };
 
 #[derive(Debug, Clone)]
@@ -34,21 +34,20 @@ impl VideoFramePrompt {
     }
 }
 
-pub type FrameProgressCallback = Arc<dyn Fn(usize, usize) + Send + Sync>;
+/// Receives frames in stack order. A successful callback publishes that frame.
+pub trait FrameSink: Send {
+    fn input_window(&self) -> Option<SharedInputWindow>;
+    fn push(&mut self, frame_index: usize, mask: FrameMask) -> Result<(), AppError>;
+}
 
-/// Segmenter that propagates prompts through a stack of staged frame images.
-///
-/// `frames_dir` must be a directory of JPEG files as written by
-/// `imaging::preprocess::stage_input_frames` with `PreparedFrameEncoding::Jpeg`.
-/// The returned masks have one entry per frame in `frames_dir`,
-/// in the same order as the files would be sorted by file name.
+/// Propagate through staged JPEGs. The sink returns to the caller for final
+/// repair, sidecars and delivery once the model session has closed.
 #[async_trait]
 pub trait VideoSegmenter: Send + Sync {
-    async fn segment_video(
+    async fn segment_video<S: FrameSink + 'static>(
         &self,
         frames_dir: &Path,
         prompts: Arc<[VideoFramePrompt]>,
-        input_window: Option<SharedInputWindow>,
-        progress: Option<FrameProgressCallback>,
-    ) -> Result<SegmentationOutput, AppError>;
+        sink: S,
+    ) -> Result<S, AppError>;
 }

@@ -62,38 +62,17 @@ fn prepared_classifications_are_consumed_by_cleanup_and_repair_without_remeasure
         valid,
     ];
     for annotations in [trace(20.0, 20.0).to_vec(), vec![]] {
-        let mut classifier = TraceFrameClassifier::default();
-        let mut classified = Vec::<PreparedTraceClassification>::new();
-        for (index, mask) in raw.iter().cloned().enumerate() {
-            let previous = classified
-                .last()
-                .map(|frame| (&frame.component, &frame.record));
-            classified.push(
-                classifier
-                    .prepare(mask, &annotations, index, previous)
-                    .unwrap(),
-            );
-        }
-        let initial_reasons = classified
-            .iter()
-            .map(|frame| frame.record.reasons.as_ptr())
-            .collect::<Vec<_>>();
+        let mut history = TraceHistory::default();
         let mut reused_masks = raw.clone();
-        let mut records = Vec::new();
         let mut reused_stats = CleanupStats::default();
-        for (mask, frame) in reused_masks.iter_mut().zip(classified) {
-            let component_identity = frame.component.pixels.as_ptr();
-            let has_seed = frame.cleanup_stats.frames_without_seed == 0;
-            let (record, stats) = frame.keep_component(mask);
-            if has_seed {
-                assert_eq!(
-                    mask.pixels.as_ptr(),
-                    component_identity,
-                    "selected pixels transfer without being recalculated or copied"
-                );
+        let mut initial_reasons = Vec::new();
+        for (index, mask) in reused_masks.iter_mut().enumerate() {
+            history.observe(mask, &annotations, index).unwrap();
+            initial_reasons.push(history.report.frames[index].reasons.as_ptr());
+            if history.cleanup_stats.frames_without_seed == 0 {
+                *mask = (**history.latest.as_ref().unwrap()).clone();
             }
-            records.push(record);
-            reused_stats += stats;
+            reused_stats += history.cleanup_stats.clone();
         }
         let mut ordinary_masks = raw.clone();
         let ordinary_stats =
@@ -102,9 +81,7 @@ fn prepared_classifications_are_consumed_by_cleanup_and_repair_without_remeasure
         for (reused, ordinary) in reused_masks.iter().zip(&ordinary_masks) {
             assert_eq!(reused.pixels, ordinary.pixels);
         }
-        let reused_report =
-            repair_classified_frames(&mut reused_masks, FrameRepairReport { frames: records })
-                .unwrap();
+        let reused_report = repair_classified_frames(&mut reused_masks, history.report).unwrap();
         let ordinary_report =
             repair_inconsistent_frames(&mut ordinary_masks, &annotations).unwrap();
         assert_eq!(reused_report, ordinary_report);

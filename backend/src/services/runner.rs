@@ -14,7 +14,7 @@ pub async fn execute_job(state: AppState, job_id: String, request: std::sync::Ar
         progress_receiver,
     ));
     let result = state
-        .with_inference_slot(|| pipeline::run(&state, &request, &progress_sender))
+        .with_inference_slot(|| pipeline::run(&state, request, &progress_sender))
         .await;
     drop(progress_sender);
     if let Err(error_value) = progress_task.await {

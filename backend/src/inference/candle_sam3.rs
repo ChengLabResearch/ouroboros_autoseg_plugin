@@ -7,7 +7,7 @@ use tracing::{info, warn};
 use crate::{
     app_state::Sam3ModelHandle,
     error::AppError,
-    imaging::{input_window::SharedInputWindow, tiff_io::ImageFrame},
+    imaging::tiff_io::ImageFrame,
     inference::{
         candle_sam3_frame_source::StagedJpegFrameSource,
         candle_sam3_helpers::{
@@ -15,8 +15,7 @@ use crate::{
             select_best_image_mask_logits, threshold_mask_logits_to_frame, video_frame_to_mask,
         },
         image::{FrameMask, ImageSegmenter, PointPrompt},
-        video::{FrameProgressCallback, VideoFramePrompt, VideoSegmenter},
-        SegmentationOutput,
+        video::{FrameSink, VideoFramePrompt, VideoSegmenter},
     },
 };
 
@@ -218,39 +217,31 @@ fn run_image_inference(
 
 #[async_trait]
 impl VideoSegmenter for CandleSam3VideoSegmenter {
-    async fn segment_video(
+    async fn segment_video<S: FrameSink + 'static>(
         &self,
         frames_dir: &Path,
         prompts: Arc<[VideoFramePrompt]>,
-        input_window: Option<SharedInputWindow>,
-        progress: Option<FrameProgressCallback>,
-    ) -> Result<SegmentationOutput, AppError> {
+        sink: S,
+    ) -> Result<S, AppError> {
         let handle = self.handle.clone();
         let frames_dir = frames_dir.to_path_buf();
         let concept = self.concept.clone();
         tokio::task::spawn_blocking(move || {
-            run_video_inference(
-                &handle,
-                &frames_dir,
-                &prompts,
-                concept.as_deref(),
-                input_window,
-                progress.as_ref(),
-            )
+            run_video_inference(&handle, &frames_dir, &prompts, concept.as_deref(), sink)
         })
         .await
         .map_err(|e| AppError::internal(e.to_string()))?
     }
 }
 
-fn run_video_inference(
+fn run_video_inference<S: FrameSink>(
     handle: &Sam3ModelHandle,
     frames_dir: &Path,
     prompts: &[VideoFramePrompt],
     concept: Option<&str>,
-    input_window: Option<SharedInputWindow>,
-    progress: Option<&FrameProgressCallback>,
-) -> Result<SegmentationOutput, AppError> {
+    mut sink: S,
+) -> Result<S, AppError> {
+    let input_window = sink.input_window();
     validate_input_window_hotstart(
         input_window.is_some(),
         handle.tracker.config().predictor.hotstart_delay,
@@ -315,10 +306,6 @@ fn run_video_inference(
                     .map_err(|e| AppError::internal(e.to_string()))
             })?;
 
-            let frame_count = predictor
-                .session_frame_count(&session_id)
-                .map_err(|e| AppError::internal(e.to_string()))?;
-            let mut masks = VideoMaskCollector::new(frame_count)?;
             predictor
                 .propagate_in_video_stream(
                     &session_id,
@@ -331,24 +318,8 @@ fn run_video_inference(
                     |frame| {
                         let mask = video_frame_to_mask(&frame.objects, frame_width, frame_height)
                             .map_err(|e| candle_core::Error::Msg(e.to_string()))?;
-                        let mask = masks
-                            .push_forward(frame.frame_idx, mask)
-                            .map_err(|e| candle_core::Error::Msg(e.to_string()))?;
-                        if let Some(input_window) = &input_window {
-                            input_window
-                                .lock()
-                                .map_err(|_| {
-                                    candle_core::Error::Msg(
-                                        "Input window controller lock poisoned".into(),
-                                    )
-                                })?
-                                .observe(frame.frame_idx, Arc::clone(mask))
-                                .map_err(|error| candle_core::Error::Msg(error.to_string()))?;
-                        }
-                        if let Some(callback) = progress {
-                            callback(frame.frame_idx, frame_count);
-                        }
-                        Ok(())
+                        sink.push(frame.frame_idx, mask)
+                            .map_err(|e| candle_core::Error::Msg(e.to_string()))
                     },
                 )
                 .map_err(|e| AppError::internal(e.to_string()))?;
@@ -399,19 +370,7 @@ fn run_video_inference(
                     cache_stats.cached_output_frames
                 )));
             }
-            let input_window = input_window
-                .as_ref()
-                .map(|controller| {
-                    controller
-                        .lock()
-                        .map_err(|_| AppError::internal("Input window controller lock poisoned"))?
-                        .finish()
-                })
-                .transpose()?;
-            Ok(SegmentationOutput {
-                masks: masks.finish()?,
-                input_window,
-            })
+            Ok(sink)
         },
         |predictor| {
             predictor
@@ -428,103 +387,6 @@ fn validate_input_window_hotstart(enabled: bool, hotstart_delay: usize) -> Resul
         ));
     }
     Ok(())
-}
-
-struct VideoMaskCollector {
-    masks: Vec<Option<Arc<FrameMask>>>,
-    last_frame_idx: Option<usize>,
-}
-
-impl VideoMaskCollector {
-    fn new(frame_count: usize) -> Result<Self, AppError> {
-        if frame_count == 0 {
-            return Err(AppError::bad_request(
-                "Cannot collect streamed masks for an empty video",
-            ));
-        }
-        Ok(Self {
-            masks: vec![None; frame_count],
-            last_frame_idx: None,
-        })
-    }
-
-    fn push_forward(
-        &mut self,
-        frame_idx: usize,
-        mask: FrameMask,
-    ) -> Result<&Arc<FrameMask>, AppError> {
-        if frame_idx >= self.masks.len() {
-            return Err(AppError::upstream(format!(
-                "Video stream emitted out-of-range frame {frame_idx} for {} frames",
-                self.masks.len()
-            )));
-        }
-        if self.masks[frame_idx].is_some() {
-            return Err(AppError::upstream(format!(
-                "Video stream emitted duplicate frame {frame_idx}"
-            )));
-        }
-        if self.last_frame_idx.is_some_and(|last| frame_idx <= last) {
-            return Err(AppError::upstream(format!(
-                "Video stream emitted invalid forward order: frame {frame_idx} after {}",
-                self.last_frame_idx.unwrap_or_default()
-            )));
-        }
-
-        self.masks[frame_idx] = Some(Arc::new(mask));
-        self.last_frame_idx = Some(frame_idx);
-        Ok(self.masks[frame_idx]
-            .as_ref()
-            .expect("inserted streamed mask"))
-    }
-
-    #[cfg(test)]
-    fn push_backward(&mut self, frame_idx: usize, mask: FrameMask) -> Result<(), AppError> {
-        if frame_idx >= self.masks.len() {
-            return Err(AppError::upstream(format!(
-                "Video stream emitted out-of-range frame {frame_idx} for {} frames",
-                self.masks.len()
-            )));
-        }
-        if self.masks[frame_idx].is_some() {
-            return Err(AppError::upstream(format!(
-                "Video stream emitted duplicate frame {frame_idx}"
-            )));
-        }
-        if self.last_frame_idx.is_some_and(|last| frame_idx >= last) {
-            return Err(AppError::upstream(format!(
-                "Video stream emitted invalid backward order: frame {frame_idx} after {}",
-                self.last_frame_idx.unwrap_or_default()
-            )));
-        }
-
-        self.masks[frame_idx] = Some(Arc::new(mask));
-        self.last_frame_idx = Some(frame_idx);
-        Ok(())
-    }
-
-    fn finish(self) -> Result<Vec<FrameMask>, AppError> {
-        let missing = self
-            .masks
-            .iter()
-            .enumerate()
-            .filter_map(|(index, mask)| mask.is_none().then_some(index))
-            .collect::<Vec<_>>();
-        if !missing.is_empty() {
-            return Err(AppError::upstream(format!(
-                "Video stream omitted frame indices {missing:?}"
-            )));
-        }
-        self.masks
-            .into_iter()
-            .flatten()
-            .map(|mask| {
-                Arc::try_unwrap(mask).map_err(|_| {
-                    AppError::internal("Input window retained a raw mask after video completion")
-                })
-            })
-            .collect()
-    }
 }
 
 fn with_deterministic_session_close<P, T>(
@@ -763,17 +625,8 @@ mod tests {
         inference::image::{PointPrompt, PointPromptKind},
     };
     use candle_core::Device;
-    use sam3::FrameSource;
     use image::{ImageBuffer, Rgb};
-
-    fn test_mask(value: u8) -> FrameMask {
-        FrameMask {
-            encoding: Default::default(),
-            width: 1,
-            height: 1,
-            pixels: vec![value],
-        }
-    }
+    use sam3::FrameSource;
 
     fn write_test_jpeg(path: &Path, color: [u8; 3], width: u32, height: u32) {
         ImageBuffer::from_pixel(width, height, Rgb(color))
@@ -890,84 +743,6 @@ mod tests {
     }
 
     #[test]
-    fn video_stream_matches_collected_masks_for_forward_and_backward_callbacks() {
-        let mut forward = VideoMaskCollector::new(3).expect("collector");
-        for (frame_idx, value) in [(0, 10), (1, 20), (2, 30)] {
-            forward
-                .push_forward(frame_idx, test_mask(value))
-                .expect("forward callback");
-        }
-        let forward = forward.finish().expect("complete forward stream");
-        assert_eq!(
-            forward
-                .iter()
-                .map(|mask| mask.pixels[0])
-                .collect::<Vec<_>>(),
-            vec![10, 20, 30]
-        );
-
-        let mut backward = VideoMaskCollector::new(3).expect("collector");
-        // These callbacks may arrive in a burst, but retain directional order.
-        for (frame_idx, value) in [(2, 30), (1, 20), (0, 10)] {
-            backward
-                .push_backward(frame_idx, test_mask(value))
-                .expect("backward callback");
-        }
-        let backward = backward.finish().expect("complete backward stream");
-        assert_eq!(
-            backward
-                .iter()
-                .map(|mask| mask.pixels[0])
-                .collect::<Vec<_>>(),
-            vec![10, 20, 30]
-        );
-    }
-
-    #[test]
-    fn video_stream_accepts_hotstart_delay_and_burst_callbacks() {
-        let hotstart_delay = parse_hotstart_delay(Some("2")).expect("positive hotstart delay");
-        assert!(hotstart_delay > 0);
-
-        let mut forward = VideoMaskCollector::new(5).expect("collector");
-        let mut forward_batches = vec![Vec::new(); hotstart_delay];
-        forward_batches.extend([vec![0], vec![1], vec![2, 3, 4]]);
-        for batch in forward_batches {
-            for frame_idx in batch {
-                forward
-                    .push_forward(frame_idx, test_mask(frame_idx as u8))
-                    .expect("delayed forward callback");
-            }
-        }
-        let forward = forward.finish().expect("complete delayed forward stream");
-        assert_eq!(
-            forward
-                .iter()
-                .map(|mask| mask.pixels[0])
-                .collect::<Vec<_>>(),
-            vec![0, 1, 2, 3, 4]
-        );
-
-        let mut backward = VideoMaskCollector::new(5).expect("collector");
-        let mut backward_batches = vec![Vec::new(); hotstart_delay];
-        backward_batches.extend([vec![4], vec![3], vec![2, 1, 0]]);
-        for batch in backward_batches {
-            for frame_idx in batch {
-                backward
-                    .push_backward(frame_idx, test_mask(frame_idx as u8))
-                    .expect("delayed backward callback");
-            }
-        }
-        let backward = backward.finish().expect("complete delayed backward stream");
-        assert_eq!(
-            backward
-                .iter()
-                .map(|mask| mask.pixels[0])
-                .collect::<Vec<_>>(),
-            vec![0, 1, 2, 3, 4]
-        );
-    }
-
-    #[test]
     fn input_window_rejects_delayed_feedback_without_changing_other_video_runs() {
         validate_input_window_hotstart(true, 0).expect("synchronous feedback");
         validate_input_window_hotstart(false, 15).expect("ordinary delayed stream");
@@ -1024,7 +799,6 @@ mod tests {
                     },
                     annotations,
                     prompts,
-                    false,
                 )
                 .expect("input window controller"),
             ));
@@ -1063,7 +837,6 @@ mod tests {
                 "next frame must await raw output"
             );
 
-            let mut masks = VideoMaskCollector::new(2).expect("collector");
             for frame_idx in 0..2 {
                 let mut pixels = vec![0; 32 * 32];
                 for y in 15..18 {
@@ -1071,26 +844,21 @@ mod tests {
                         pixels[y * 32 + x] = 255;
                     }
                 }
-                let raw = masks
-                    .push_forward(
-                        frame_idx,
-                        FrameMask {
-                            encoding: Default::default(),
-                            width: 32,
-                            height: 32,
-                            pixels,
-                        },
-                    )
-                    .expect("raw model output");
+                let raw = Arc::new(FrameMask {
+                    encoding: Default::default(),
+                    width: 32,
+                    height: 32,
+                    pixels,
+                });
                 controller
                     .lock()
                     .unwrap()
-                    .observe(frame_idx, Arc::clone(raw))
+                    .observe(frame_idx, raw.clone())
                     .unwrap();
                 assert_eq!(
-                    Arc::strong_count(raw),
+                    Arc::strong_count(&raw),
                     2,
-                    "collector and classifier share the raw mask"
+                    "feedback shares the transient raw frame"
                 );
                 if frame_idx == 0 {
                     source.evict_except(&BTreeSet::new());
@@ -1126,51 +894,7 @@ mod tests {
                 .unwrap()
                 .finish()
                 .expect("release predecessor mask");
-            assert_eq!(
-                masks
-                    .finish()
-                    .expect("no duplicate raw mask ownership remains")
-                    .len(),
-                2
-            );
         }
-    }
-
-    #[test]
-    fn video_output_validation_rejects_missing_duplicate_out_of_range_and_invalid_order() {
-        let mut missing = VideoMaskCollector::new(3).expect("collector");
-        missing.push_forward(0, test_mask(0)).expect("frame 0");
-        missing.push_forward(2, test_mask(2)).expect("frame 2");
-        assert!(missing
-            .finish()
-            .expect_err("missing frame must fail")
-            .to_string()
-            .contains("[1]"));
-
-        let mut duplicate = VideoMaskCollector::new(2).expect("collector");
-        duplicate.push_forward(0, test_mask(0)).expect("frame 0");
-        assert!(duplicate
-            .push_forward(0, test_mask(0))
-            .expect_err("duplicate frame must fail")
-            .to_string()
-            .contains("duplicate frame 0"));
-
-        let mut out_of_range = VideoMaskCollector::new(2).expect("collector");
-        assert!(out_of_range
-            .push_forward(2, test_mask(2))
-            .expect_err("out-of-range frame must fail")
-            .to_string()
-            .contains("out-of-range frame 2"));
-
-        let mut invalid_order = VideoMaskCollector::new(3).expect("collector");
-        invalid_order
-            .push_forward(1, test_mask(1))
-            .expect("frame 1");
-        assert!(invalid_order
-            .push_forward(0, test_mask(0))
-            .expect_err("reverse callback in forward stream must fail")
-            .to_string()
-            .contains("invalid forward order"));
     }
 
     #[test]

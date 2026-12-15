@@ -101,6 +101,12 @@ The video mask TIFF identifies tracked objects. Background is 0 and each foregro
 
 In a video mask, centre-line cleanup keeps the trace-selected connected component of one label. Dropout repair copies that label from an accepted anchor. Frames between different anchor identities remain flagged. The annotation overlay is diagnostic and draws markers over the mask values.
 
+### Output during inference
+
+Both predictors and Polar DP write each completed mask page into the Docker volume, under `/ouroboros-volume/sam3-segmentation/Segmentation/<output filename>` inside the backend container. You can open the TIFF while the job runs. A reader that caches its opening file size can warn about a new page offset if another page arrives during the scan. Reopen it to see the latest pages. Stopping the backend leaves the published pages in the volume. Ouroboros copies the output to the selected host folder when the job completes.
+
+**Repair Inconsistent Frames** writes a provisional page for each flagged frame. Once a good frame closes the run and 150 further frames have arrived, repair overwrites those pages in place using the full anchor-recovery window. At the end of the input it resolves any remaining runs using the available frames. **Keep Unrepaired Stack** writes its own TIFF alongside the primary one as frames arrive. The repair report and diagnostic overlay reflect the final masks.
+
 ### Input window
 
 **Restrict Input Window** is optional and off by default. It applies to both predictors
