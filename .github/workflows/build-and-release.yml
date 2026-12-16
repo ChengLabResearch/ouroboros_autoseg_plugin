@@ -196,6 +196,9 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         uses: ncipollo/release-action@v1.21.0
         with:
+          body: |
+            CPU backend for Linux amd64 and arm64: `${{ env.REGISTRY_IMAGE }}@${{ env.OUROBOROS_AUTOSEG_BACKEND_CPU_DIGEST }}`
+            CUDA backend for Linux amd64: `${{ env.REGISTRY_IMAGE }}@${{ env.OUROBOROS_AUTOSEG_BACKEND_CUDA_DIGEST }}`
           artifacts: |
             dist-artifacts/${{ env.CPU_ARTIFACT }}
             dist-artifacts/${{ env.CUDA_ARTIFACT }}
