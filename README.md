@@ -319,17 +319,17 @@ Tagged releases publish two preinstallable plugin artifacts:
 - `auto-segmentation-<tag>-cpu.zip`
 - `auto-segmentation-<tag>-cuda.zip`
 
-The `v0.4.0` release provides the following archives and backend images.
+The `v0.4.1` release provides the following archives and backend images.
 
-| Variant | Plugin archive | Backend image tag |
-| --- | --- | --- |
-| CPU | `auto-segmentation-v0.4.0-cpu.zip` | `ghcr.io/chenglabresearch/ouroboros-autoseg-backend:v0.4.0` |
-| CUDA | `auto-segmentation-v0.4.0-cuda.zip` | `ghcr.io/chenglabresearch/ouroboros-autoseg-backend:v0.4.0-cuda` |
+| Variant | Linux platforms | Plugin archive | Backend image tag |
+| --- | --- | --- | --- |
+| CPU | amd64, arm64 (Apple silicon) | `auto-segmentation-v0.4.1-cpu.zip` | `ghcr.io/chenglabresearch/ouroboros-autoseg-backend:v0.4.1` |
+| CUDA | amd64 | `auto-segmentation-v0.4.1-cuda.zip` | `ghcr.io/chenglabresearch/ouroboros-autoseg-backend:v0.4.1-cuda` |
 
 Frame-zero previews require Ouroboros desktop v1.6.3 or later for the
 `copy-first-frame-to-volume` operation. [Ouroboros v1.6.3](https://github.com/ChengLabResearch/ouroboros/releases/tag/v1.6.3)
 
-The v0.4.0 backend is pinned to Candle SAM3 commit
+The v0.4.1 backend is pinned to Candle SAM3 commit
 `8d762350304f683a35215aa1d2c8d71d845f3be3`.
 
 Both archives unpack to the normal Ouroboros plugin folder layout, including
