@@ -4,8 +4,8 @@ inputs:
   phase:
     description: restore before the build, save after the verified runtime build
     required: true
-  variant:
-    description: cpu or cuda
+  record:
+    description: Path to the fingerprint record for this native build
     required: true
   builder:
     description: Buildx builder used by the candidate build
@@ -38,25 +38,18 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: Download canonical build records
-      if: inputs.phase == 'restore'
-      uses: actions/download-artifact@v8
-      with:
-        name: backend-build-fingerprints-${{ github.run_id }}
-        path: ${{ runner.temp }}/backend-fingerprints
-
     - name: Read dependency cache identity
       id: identity
       shell: bash
       env:
-        VARIANT: ${{ inputs.variant }}
+        RECORD: ${{ inputs.record }}
       run: |
         node --input-type=module <<'NODE'
         import { readFile, appendFile } from 'node:fs/promises'
         import { join } from 'node:path'
-        const record = join(process.env.RUNNER_TEMP, 'backend-fingerprints', `${process.env.VARIANT}.json`)
-        const { dependencyCache: cache, platform } = JSON.parse(await readFile(record, 'utf8'))
-        const archive = join(process.env.RUNNER_TEMP, `backend-cargo-${process.env.VARIANT}`)
+        const record = process.env.RECORD
+        const { dependencyCache: cache, platform, variant } = JSON.parse(await readFile(record, 'utf8'))
+        const archive = join(process.env.RUNNER_TEMP, `backend-cargo-${variant}`)
         const targets = { target: '/build/plugin/backend/target', registry: `${cache.cargoHome}/registry`, git: `${cache.cargoHome}/git` }
         const map = Object.fromEntries(Object.entries(targets).map(([name, target]) => [
           join(archive, target), { target, id: `${cache.namespace}-${name}`, sharing: 'locked' }
@@ -173,10 +166,10 @@ runs:
           exit 0
         fi
         used="$(awk '{sum += $1} END {printf "%.0f", sum}' "${RUNNER_TEMP}/existing-cache-bytes.txt")"
-        # The spike's raw archives were < 1.2 GB. Reserve 2 GB for the parallel
-        # peer and 1 GB for other cache writers; never delete unrelated caches.
+        # The spike's raw archives were < 1.2 GB. Reserve 2 GB per other native
+        # build and 1 GB for unrelated cache writers.
         allowed=false
-        if (( bytes <= 2000000000 && used + bytes + 2000000000 <= 9000000000 )); then
+        if (( bytes <= 2000000000 && used + bytes + (NATIVE_BUILD_COUNT - 1) * 2000000000 <= 9000000000 )); then
           allowed=true
         else
           echo '::warning::Skipping Cargo archive save to stay within the repository cache budget.'

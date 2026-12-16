@@ -24,64 +24,14 @@ concurrency:
 
 jobs:
   prepare:
-    name: Resolve Build Inputs
+    name: Resolve Publication Mode
     runs-on: ubuntu-latest
     permissions:
       contents: read
     outputs:
-      cpu_fingerprint: ${{ steps.fingerprint.outputs.cpu_fingerprint }}
-      cuda_fingerprint: ${{ steps.fingerprint.outputs.cuda_fingerprint }}
       can_publish: ${{ steps.context.outputs.can_publish }}
       is_main: ${{ steps.context.outputs.is_main }}
-      cpu_candidate: ${{ steps.fingerprint.outputs.cpu_candidate }}
-      cuda_candidate: ${{ steps.fingerprint.outputs.cuda_candidate }}
-      cpu_builder_image: ${{ steps.fingerprint.outputs.cpu_builder_image }}
-      cpu_runtime_image: ${{ steps.fingerprint.outputs.cpu_runtime_image }}
-      cuda_builder_image: ${{ steps.fingerprint.outputs.cuda_builder_image }}
-      cuda_runtime_image: ${{ steps.fingerprint.outputs.cuda_runtime_image }}
-
     steps:
-      - name: Check out Git repository
-        uses: actions/checkout@v7
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Fingerprint CPU and CUDA build inputs
-        id: fingerprint
-        shell: bash
-        run: |
-          set -euo pipefail
-          output_dir="${RUNNER_TEMP}/backend-fingerprints"
-          mkdir -p "${output_dir}"
-          cpu_fingerprint="$({ node scripts/backend-build-fingerprint.mjs \
-            --variant cpu \
-            --output "${output_dir}/cpu.json"; } | tail -n 1)"
-          cuda_fingerprint="$({ node scripts/backend-build-fingerprint.mjs \
-            --variant cuda \
-            --output "${output_dir}/cuda.json"; } | tail -n 1)"
-          pinned_image() {
-            jq -r --arg stage "$2" '.baseImages[] | select(.stage == $stage) |
-              "\(.image | split("@")[0])@\(.digest)"' "$1"
-          }
-          cpu_builder_image="$(pinned_image "${output_dir}/cpu.json" builder)"
-          cpu_runtime_image="$(pinned_image "${output_dir}/cpu.json" runtime)"
-          cuda_builder_image="$(pinned_image "${output_dir}/cuda.json" cuda-builder)"
-          cuda_runtime_image="$(pinned_image "${output_dir}/cuda.json" cuda-runtime)"
-          printf '%s\n' \
-            "cpu_fingerprint=${cpu_fingerprint}" \
-            "cuda_fingerprint=${cuda_fingerprint}" \
-            "cpu_candidate=${REGISTRY_IMAGE}:candidate-${cpu_fingerprint}" \
-            "cuda_candidate=${REGISTRY_IMAGE}:candidate-${cuda_fingerprint}-cuda" \
-            "cpu_builder_image=${cpu_builder_image}" \
-            "cpu_runtime_image=${cpu_runtime_image}" \
-            "cuda_builder_image=${cuda_builder_image}" \
-            "cuda_runtime_image=${cuda_runtime_image}" \
-            >> "${GITHUB_OUTPUT}"
-          printf 'CPU fingerprint: `%s`\n\nCUDA fingerprint: `%s`\n' \
-            "${cpu_fingerprint}" "${cuda_fingerprint}" \
-            >> "${GITHUB_STEP_SUMMARY}"
-
       - name: Determine candidate publication mode
         id: context
         shell: bash
@@ -105,318 +55,231 @@ jobs:
             "is_main=${is_main}" \
             >> "${GITHUB_OUTPUT}"
 
-      - name: Upload build fingerprints
+  native:
+    name: ${{ matrix.variant }} candidate (${{ matrix.runner }})
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: cpu
+            runner: ubuntu-24.04
+          - variant: cpu
+            runner: ubuntu-24.04-arm
+          - variant: cuda
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+      actions: read
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Docker Buildx
+        id: builder
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        if: needs.prepare.outputs.can_publish == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Fingerprint native build inputs
+        id: inputs
+        shell: bash
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          set -euo pipefail
+          record="${RUNNER_TEMP}/fingerprint.json"
+          node scripts/backend-build-fingerprint.mjs --variant "${VARIANT}" \
+            --platform "$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')" --output "${record}"
+          platform="$(jq -er '.platform' "${record}")"
+          fingerprint="$(jq -er '.fingerprint' "${record}")"
+          suffix=""
+          if [[ "${VARIANT}" == cuda ]]; then suffix="-cuda"; fi
+          cache_suffix=""
+          if [[ "${platform}" != linux/amd64 ]]; then cache_suffix="-${platform#linux/}"; fi
+          printf '%s\n' \
+            "CANDIDATE_IMAGE=${REGISTRY_IMAGE}:candidate-${fingerprint}${suffix}" \
+            "CANONICAL_CACHE=${REGISTRY_IMAGE}:buildcache-${VARIANT}${cache_suffix}" >> "${GITHUB_ENV}"
+          {
+            echo "fingerprint=${fingerprint}"
+            echo "base_args<<EOF"
+            jq -r '.variant as $variant | .baseImages[] |
+              (($variant + "_" + (.stage | sub("^cuda-"; "")) + "_image") | ascii_upcase)
+              + "=" + (.image | split("@")[0]) + "@" + .digest' "${record}"
+            echo "EOF"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Check for an existing native candidate
+        id: inspect
+        shell: bash
+        run: |
+          set -euo pipefail
+          if digest="$(docker buildx imagetools inspect "${CANDIDATE_IMAGE}" --format '{{.Manifest.Digest}}' 2>/dev/null)"; then
+            printf '%s\n' "exists=true" "digest=${digest}" >> "${GITHUB_OUTPUT}"
+          else
+            printf '%s\n' "exists=false" "digest=" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Prepare native dependency cache
+        id: dependency-cache
+        uses: ./.github/actions/backend-dependency-cache
+        with:
+          phase: restore
+          record: ${{ runner.temp }}/fingerprint.json
+          builder: ${{ steps.builder.outputs.name }}
+          candidate-exists: ${{ steps.inspect.outputs.exists }}
+          can-publish: ${{ needs.prepare.outputs.can_publish }}
+          is-main: ${{ needs.prepare.outputs.is_main }}
+
+      - name: Build and publish native candidate
+        id: publish
+        if: steps.inspect.outputs.exists != 'true' && needs.prepare.outputs.can_publish == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          platforms: ${{ steps.dependency-cache.outputs.platform }}
+          file: ./backend/Dockerfile
+          target: ${{ matrix.variant == 'cuda' && 'cuda-runtime' || 'runtime' }}
+          push: true
+          tags: ${{ env.CANDIDATE_IMAGE }}
+          build-args: |
+            BACKEND_CACHE_NAMESPACE=${{ steps.dependency-cache.outputs.namespace }}
+            ${{ steps.inputs.outputs.base_args }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.title=Ouroboros autoseg backend (${{ matrix.variant }} candidate)
+            io.ouroboros.build.fingerprint=${{ steps.inputs.outputs.fingerprint }}
+            io.ouroboros.build.variant=${{ matrix.variant }}
+          cache-from: ${{ steps.dependency-cache.outputs.cache-from }}
+          cache-to: type=registry,ref=${{ env.CANONICAL_CACHE }},mode=max,image-manifest=true,oci-mediatypes=true
+
+      - name: Build native candidate without publishing
+        id: local
+        if: steps.inspect.outputs.exists != 'true' && needs.prepare.outputs.can_publish != 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          platforms: ${{ steps.dependency-cache.outputs.platform }}
+          file: ./backend/Dockerfile
+          target: ${{ matrix.variant == 'cuda' && 'cuda-runtime' || 'runtime' }}
+          push: false
+          load: true
+          provenance: false
+          tags: ouroboros-autoseg-backend:${{ matrix.variant }}-${{ steps.inputs.outputs.fingerprint }}
+          build-args: |
+            BACKEND_CACHE_NAMESPACE=${{ steps.dependency-cache.outputs.namespace }}
+            ${{ steps.inputs.outputs.base_args }}
+          cache-from: ${{ steps.dependency-cache.outputs.cache-from }}
+
+      - name: Save native dependency archive
+        env:
+          NATIVE_BUILD_COUNT: ${{ strategy.job-total }}
+        if: steps.dependency-cache.outputs.save == 'true'
+        uses: ./.github/actions/backend-dependency-cache
+        with:
+          phase: save
+          record: ${{ runner.temp }}/fingerprint.json
+          builder: ${{ steps.builder.outputs.name }}
+          can-publish: ${{ needs.prepare.outputs.can_publish }}
+          cache-from: ${{ steps.dependency-cache.outputs.cache-from }}
+
+      - name: Resolve native candidate digest
+        shell: bash
+        env:
+          EXISTING_DIGEST: ${{ steps.inspect.outputs.digest }}
+          PUBLISHED_DIGEST: ${{ steps.publish.outputs.digest }}
+          LOCAL_DIGEST: ${{ steps.local.outputs.digest }}
+          CAN_PUBLISH: ${{ needs.prepare.outputs.can_publish }}
+          LOCAL_IMAGE: ouroboros-autoseg-backend:${{ matrix.variant }}-${{ steps.inputs.outputs.fingerprint }}
+        run: |
+          set -euo pipefail
+          digest="${EXISTING_DIGEST:-${PUBLISHED_DIGEST:-${LOCAL_DIGEST:-}}}"
+          if [[ -z "${digest}" && "${CAN_PUBLISH}" != "true" ]]; then
+            digest="$(docker image inspect "${LOCAL_IMAGE}" --format '{{.Id}}')"
+          fi
+          [[ -n "${digest}" ]] || {
+            echo "Unable to resolve native candidate digest" >&2
+            exit 1
+          }
+          jq --arg image "${CANDIDATE_IMAGE}" --arg digest "${digest}" \
+            '{variant, platform, fingerprint, image: $image, digest: $digest}' \
+            "${RUNNER_TEMP}/fingerprint.json" > "${RUNNER_TEMP}/candidate.json"
+          printf 'Native candidate: `%s` (`%s`)\n' "${CANDIDATE_IMAGE}" "${digest}" >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload native build and candidate records
         uses: actions/upload-artifact@v7
         with:
-          name: backend-build-fingerprints-${{ github.run_id }}
-          path: ${{ runner.temp }}/backend-fingerprints
+          name: native-${{ matrix.variant }}-${{ matrix.runner }}
+          path: |
+            ${{ runner.temp }}/fingerprint.json
+            ${{ runner.temp }}/candidate.json
           if-no-files-found: error
-
-  cpu:
-    name: CPU Tests and Candidate
-    needs: prepare
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-      actions: read
-    outputs:
-      digest: ${{ steps.resolve.outputs.digest }}
-
-    env:
-      CANDIDATE_IMAGE: ${{ needs.prepare.outputs.cpu_candidate }}
-      CANONICAL_CACHE: ghcr.io/chenglabresearch/ouroboros-autoseg-backend:buildcache-cpu
-      CPU_BUILDER_IMAGE: ${{ needs.prepare.outputs.cpu_builder_image }}
-      CPU_RUNTIME_IMAGE: ${{ needs.prepare.outputs.cpu_runtime_image }}
-
-    steps:
-      - name: Check out Git repository
-        uses: actions/checkout@v7
-
-      - name: Set up Docker Buildx
-        id: builder
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to GHCR
-        if: needs.prepare.outputs.can_publish == 'true'
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Check for an existing CPU candidate
-        id: inspect
-        shell: bash
-        run: |
-          set -euo pipefail
-          if digest="$(docker buildx imagetools inspect "${CANDIDATE_IMAGE}" --format '{{.Manifest.Digest}}' 2>/dev/null)"; then
-            printf '%s\n' "exists=true" "digest=${digest}" >> "${GITHUB_OUTPUT}"
-          else
-            printf '%s\n' "exists=false" "digest=" >> "${GITHUB_OUTPUT}"
-          fi
-
-      - name: Prepare CPU dependency cache
-        id: dependency-cache
-        uses: ./.github/actions/backend-dependency-cache
-        with:
-          phase: restore
-          variant: cpu
-          builder: ${{ steps.builder.outputs.name }}
-          candidate-exists: ${{ steps.inspect.outputs.exists }}
-          can-publish: ${{ needs.prepare.outputs.can_publish }}
-          is-main: ${{ needs.prepare.outputs.is_main }}
-
-      - name: Build and publish CPU candidate
-        id: publish
-        if: steps.inspect.outputs.exists != 'true' && needs.prepare.outputs.can_publish == 'true'
-        uses: docker/build-push-action@v6
-        with:
-          context: ./backend
-          platforms: ${{ steps.dependency-cache.outputs.platform }}
-          file: ./backend/Dockerfile
-          target: runtime
-          push: true
-          tags: ${{ env.CANDIDATE_IMAGE }}
-          build-args: |
-            BACKEND_CACHE_NAMESPACE=${{ steps.dependency-cache.outputs.namespace }}
-            CPU_BUILDER_IMAGE=${{ env.CPU_BUILDER_IMAGE }}
-            CPU_RUNTIME_IMAGE=${{ env.CPU_RUNTIME_IMAGE }}
-          labels: |
-            org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.title=Ouroboros autoseg backend (CPU candidate)
-            io.ouroboros.build.fingerprint=${{ needs.prepare.outputs.cpu_fingerprint }}
-            io.ouroboros.build.variant=cpu
-          cache-from: ${{ steps.dependency-cache.outputs.cache-from }}
-          cache-to: type=registry,ref=${{ env.CANONICAL_CACHE }},mode=max,image-manifest=true,oci-mediatypes=true
-
-      - name: Build CPU candidate without publishing
-        id: local
-        if: steps.inspect.outputs.exists != 'true' && needs.prepare.outputs.can_publish != 'true'
-        uses: docker/build-push-action@v6
-        with:
-          context: ./backend
-          platforms: ${{ steps.dependency-cache.outputs.platform }}
-          file: ./backend/Dockerfile
-          target: runtime
-          push: false
-          load: true
-          provenance: false
-          tags: ouroboros-autoseg-backend:cpu-${{ needs.prepare.outputs.cpu_fingerprint }}
-          build-args: |
-            BACKEND_CACHE_NAMESPACE=${{ steps.dependency-cache.outputs.namespace }}
-            CPU_BUILDER_IMAGE=${{ env.CPU_BUILDER_IMAGE }}
-            CPU_RUNTIME_IMAGE=${{ env.CPU_RUNTIME_IMAGE }}
-          cache-from: ${{ steps.dependency-cache.outputs.cache-from }}
-
-      - name: Save CPU dependency archive
-        if: steps.dependency-cache.outputs.save == 'true'
-        uses: ./.github/actions/backend-dependency-cache
-        with:
-          phase: save
-          variant: cpu
-          builder: ${{ steps.builder.outputs.name }}
-          can-publish: ${{ needs.prepare.outputs.can_publish }}
-          cache-from: ${{ steps.dependency-cache.outputs.cache-from }}
-
-      - name: Resolve CPU candidate digest
-        id: resolve
-        shell: bash
-        env:
-          EXISTING_DIGEST: ${{ steps.inspect.outputs.digest }}
-          PUBLISHED_DIGEST: ${{ steps.publish.outputs.digest }}
-          LOCAL_DIGEST: ${{ steps.local.outputs.digest }}
-          CAN_PUBLISH: ${{ needs.prepare.outputs.can_publish }}
-          LOCAL_IMAGE: ouroboros-autoseg-backend:cpu-${{ needs.prepare.outputs.cpu_fingerprint }}
-        run: |
-          set -euo pipefail
-          digest="${EXISTING_DIGEST:-${PUBLISHED_DIGEST:-${LOCAL_DIGEST:-}}}"
-          if [[ -z "${digest}" && "${CAN_PUBLISH}" != "true" ]]; then
-            digest="$(docker image inspect "${LOCAL_IMAGE}" --format '{{.Id}}')"
-          fi
-          [[ -n "${digest}" ]] || {
-            echo "Unable to resolve CPU candidate digest" >&2
-            exit 1
-          }
-          echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
-          printf 'CPU candidate: `%s` (`%s`)\n' "${CANDIDATE_IMAGE}" "${digest}" >> "${GITHUB_STEP_SUMMARY}"
-
-  cuda:
-    name: CUDA Candidate
-    needs: prepare
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-      actions: read
-    outputs:
-      digest: ${{ steps.resolve.outputs.digest }}
-
-    env:
-      CANDIDATE_IMAGE: ${{ needs.prepare.outputs.cuda_candidate }}
-      CANONICAL_CACHE: ghcr.io/chenglabresearch/ouroboros-autoseg-backend:buildcache-cuda
-      CUDA_BUILDER_IMAGE: ${{ needs.prepare.outputs.cuda_builder_image }}
-      CUDA_RUNTIME_IMAGE: ${{ needs.prepare.outputs.cuda_runtime_image }}
-
-    steps:
-      - name: Check out Git repository
-        uses: actions/checkout@v7
-
-      - name: Set up Docker Buildx
-        id: builder
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to GHCR
-        if: needs.prepare.outputs.can_publish == 'true'
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Check for an existing CUDA candidate
-        id: inspect
-        shell: bash
-        run: |
-          set -euo pipefail
-          if digest="$(docker buildx imagetools inspect "${CANDIDATE_IMAGE}" --format '{{.Manifest.Digest}}' 2>/dev/null)"; then
-            printf '%s\n' "exists=true" "digest=${digest}" >> "${GITHUB_OUTPUT}"
-          else
-            printf '%s\n' "exists=false" "digest=" >> "${GITHUB_OUTPUT}"
-          fi
-
-      - name: Prepare CUDA dependency cache
-        id: dependency-cache
-        uses: ./.github/actions/backend-dependency-cache
-        with:
-          phase: restore
-          variant: cuda
-          builder: ${{ steps.builder.outputs.name }}
-          candidate-exists: ${{ steps.inspect.outputs.exists }}
-          can-publish: ${{ needs.prepare.outputs.can_publish }}
-          is-main: ${{ needs.prepare.outputs.is_main }}
-
-      - name: Build and publish CUDA candidate
-        id: publish
-        if: steps.inspect.outputs.exists != 'true' && needs.prepare.outputs.can_publish == 'true'
-        uses: docker/build-push-action@v6
-        with:
-          context: ./backend
-          platforms: ${{ steps.dependency-cache.outputs.platform }}
-          file: ./backend/Dockerfile
-          target: cuda-runtime
-          push: true
-          tags: ${{ env.CANDIDATE_IMAGE }}
-          build-args: |
-            BACKEND_CACHE_NAMESPACE=${{ steps.dependency-cache.outputs.namespace }}
-            CUDA_BUILDER_IMAGE=${{ env.CUDA_BUILDER_IMAGE }}
-            CUDA_RUNTIME_IMAGE=${{ env.CUDA_RUNTIME_IMAGE }}
-          labels: |
-            org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.title=Ouroboros autoseg backend (CUDA candidate)
-            io.ouroboros.build.fingerprint=${{ needs.prepare.outputs.cuda_fingerprint }}
-            io.ouroboros.build.variant=cuda
-          cache-from: ${{ steps.dependency-cache.outputs.cache-from }}
-          cache-to: type=registry,ref=${{ env.CANONICAL_CACHE }},mode=max,image-manifest=true,oci-mediatypes=true
-
-      - name: Build CUDA candidate without publishing
-        id: local
-        if: steps.inspect.outputs.exists != 'true' && needs.prepare.outputs.can_publish != 'true'
-        uses: docker/build-push-action@v6
-        with:
-          context: ./backend
-          platforms: ${{ steps.dependency-cache.outputs.platform }}
-          file: ./backend/Dockerfile
-          target: cuda-runtime
-          push: false
-          load: true
-          provenance: false
-          tags: ouroboros-autoseg-backend:cuda-${{ needs.prepare.outputs.cuda_fingerprint }}
-          build-args: |
-            BACKEND_CACHE_NAMESPACE=${{ steps.dependency-cache.outputs.namespace }}
-            CUDA_BUILDER_IMAGE=${{ env.CUDA_BUILDER_IMAGE }}
-            CUDA_RUNTIME_IMAGE=${{ env.CUDA_RUNTIME_IMAGE }}
-          cache-from: ${{ steps.dependency-cache.outputs.cache-from }}
-
-      - name: Save CUDA dependency archive
-        if: steps.dependency-cache.outputs.save == 'true'
-        uses: ./.github/actions/backend-dependency-cache
-        with:
-          phase: save
-          variant: cuda
-          builder: ${{ steps.builder.outputs.name }}
-          can-publish: ${{ needs.prepare.outputs.can_publish }}
-          cache-from: ${{ steps.dependency-cache.outputs.cache-from }}
-
-      - name: Resolve CUDA candidate digest
-        id: resolve
-        shell: bash
-        env:
-          EXISTING_DIGEST: ${{ steps.inspect.outputs.digest }}
-          PUBLISHED_DIGEST: ${{ steps.publish.outputs.digest }}
-          LOCAL_DIGEST: ${{ steps.local.outputs.digest }}
-          CAN_PUBLISH: ${{ needs.prepare.outputs.can_publish }}
-          LOCAL_IMAGE: ouroboros-autoseg-backend:cuda-${{ needs.prepare.outputs.cuda_fingerprint }}
-        run: |
-          set -euo pipefail
-          digest="${EXISTING_DIGEST:-${PUBLISHED_DIGEST:-${LOCAL_DIGEST:-}}}"
-          if [[ -z "${digest}" && "${CAN_PUBLISH}" != "true" ]]; then
-            digest="$(docker image inspect "${LOCAL_IMAGE}" --format '{{.Id}}')"
-          fi
-          [[ -n "${digest}" ]] || {
-            echo "Unable to resolve CUDA candidate digest" >&2
-            exit 1
-          }
-          echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
-          printf 'CUDA candidate: `%s` (`%s`)\n' "${CANDIDATE_IMAGE}" "${digest}" >> "${GITHUB_STEP_SUMMARY}"
+          overwrite: true
 
   record-candidates:
-    name: Record Candidate Images
-    needs: [prepare, cpu, cuda]
-    runs-on: ubuntu-latest
+    name: Assemble and Record Candidate Images
+    needs: [prepare, native]
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
+      packages: write
 
     steps:
-      - name: Write candidate image record
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: native-*
+          path: ${{ runner.temp }}/native
+
+      - uses: docker/setup-buildx-action@v3
+        if: needs.prepare.outputs.can_publish == 'true'
+
+      - name: Log in to GHCR
+        if: needs.prepare.outputs.can_publish == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Assemble verified CPU candidates and write candidate record
         shell: bash
         env:
-          CPU_CANDIDATE: ${{ needs.prepare.outputs.cpu_candidate }}
-          CUDA_CANDIDATE: ${{ needs.prepare.outputs.cuda_candidate }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
           CAN_PUBLISH: ${{ needs.prepare.outputs.can_publish }}
-          CPU_FINGERPRINT: ${{ needs.prepare.outputs.cpu_fingerprint }}
-          CUDA_FINGERPRINT: ${{ needs.prepare.outputs.cuda_fingerprint }}
-          CPU_DIGEST: ${{ needs.cpu.outputs.digest }}
-          CUDA_DIGEST: ${{ needs.cuda.outputs.digest }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        working-directory: ${{ runner.temp }}
         run: |
           set -euo pipefail
-          jq -n \
-            --arg repository "${GITHUB_REPOSITORY}" \
-            --arg commit "${GITHUB_SHA}" \
-            --arg event "${GITHUB_EVENT_NAME}" \
-            --arg run_id "${GITHUB_RUN_ID}" \
-            --arg run_attempt "${GITHUB_RUN_ATTEMPT}" \
-            --arg pr_number "${PR_NUMBER}" \
-            --argjson published "${CAN_PUBLISH}" \
-            --arg cpu_fingerprint "${CPU_FINGERPRINT}" \
-            --arg cuda_fingerprint "${CUDA_FINGERPRINT}" \
-            --arg cpu_digest "${CPU_DIGEST}" \
-            --arg cuda_digest "${CUDA_DIGEST}" \
-            --arg cpu_image "${CPU_CANDIDATE}" \
-            --arg cuda_image "${CUDA_CANDIDATE}" \
-            '{
-              schemaVersion: 2,
-              repository: $repository,
-              commit: $commit,
-              event: $event,
-              runId: $run_id,
-              runAttempt: $run_attempt,
-              pullRequest: (if $pr_number == "" then null else ($pr_number | tonumber) end),
-              published: $published,
-              cpu: {fingerprint: $cpu_fingerprint, image: $cpu_image, digest: $cpu_digest},
-              cuda: {fingerprint: $cuda_fingerprint, image: $cuda_image, digest: $cuda_digest}
-            }' > "${RUNNER_TEMP}/backend-candidates.json"
+          jq -es 'map(select(.variant == "cpu")) | sort_by(.platform) |
+            select(map(.platform) == ["linux/amd64", "linux/arm64"])' native/*/candidate.json > cpu.json
+          # The inputs to the index are the ordered, immutable native build results.
+          fingerprint="$(jq -r '.[].digest' cpu.json | sha256sum | cut -d' ' -f1)"
+          image="${REGISTRY_IMAGE}:candidate-${fingerprint}"
+          digest=""
+          if [[ "${CAN_PUBLISH}" == true ]]; then
+            mapfile -t sources < <(jq -r --arg repo "${REGISTRY_IMAGE}" '.[] | $repo + "@" + .digest' cpu.json)
+            docker buildx imagetools create --tag "${image}" --metadata-file index.json "${sources[@]}"
+            digest="$(jq -er '."containerimage.descriptor".digest' index.json)"
+            docker buildx imagetools inspect "${REGISTRY_IMAGE}@${digest}" --raw | \
+              jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] | sort == ["amd64", "arm64"]'
+          fi
+
+          jq -es --slurpfile cpu cpu.json \
+            --arg fingerprint "${fingerprint}" --arg image "${image}" --arg digest "${digest}" \
+            --arg pr_number "${PR_NUMBER}" --argjson published "${CAN_PUBLISH}" \
+            '{schemaVersion: 3, repository: env.GITHUB_REPOSITORY, commit: env.GITHUB_SHA,
+              event: env.GITHUB_EVENT_NAME, runId: env.GITHUB_RUN_ID, runAttempt: env.GITHUB_RUN_ATTEMPT,
+              pullRequest: (if $pr_number == "" then null else ($pr_number | tonumber) end), published: $published,
+              cpu: {fingerprint: $fingerprint, image: $image, digest: (if $published then $digest else null end), platforms: $cpu[0]},
+              cuda: (.[] | select(.variant == "cuda" and .platform == "linux/amd64"))}' \
+            native/*/candidate.json > backend-candidates.json
 
       - name: Upload candidate image record
         uses: actions/upload-artifact@v7
@@ -424,11 +287,12 @@ jobs:
           name: backend-candidates-${{ github.run_id }}
           path: ${{ runner.temp }}/backend-candidates.json
           if-no-files-found: error
+          overwrite: true
 
   promote-main:
     name: Promote Main Commit Images
     if: needs.prepare.outputs.is_main == 'true'
-    needs: [prepare, cpu, cuda]
+    needs: [prepare, record-candidates]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -445,15 +309,20 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - uses: actions/download-artifact@v8
+        with:
+          name: backend-candidates-${{ github.run_id }}
+          path: ${{ runner.temp }}
+
       - name: Verify and promote candidate manifests
         shell: bash
-        env:
-          CPU_CANDIDATE: ${{ needs.prepare.outputs.cpu_candidate }}
-          CUDA_CANDIDATE: ${{ needs.prepare.outputs.cuda_candidate }}
-          CPU_DIGEST: ${{ needs.cpu.outputs.digest }}
-          CUDA_DIGEST: ${{ needs.cuda.outputs.digest }}
+        working-directory: ${{ runner.temp }}
         run: |
           set -euo pipefail
+          CPU_CANDIDATE="$(jq -er '.cpu.image' backend-candidates.json)"
+          CUDA_CANDIDATE="$(jq -er '.cuda.image' backend-candidates.json)"
+          CPU_DIGEST="$(jq -er '.cpu.digest' backend-candidates.json)"
+          CUDA_DIGEST="$(jq -er '.cuda.digest' backend-candidates.json)"
           actual_cpu="$(docker buildx imagetools inspect "${CPU_CANDIDATE}" --format '{{.Manifest.Digest}}')"
           actual_cuda="$(docker buildx imagetools inspect "${CUDA_CANDIDATE}" --format '{{.Manifest.Digest}}')"
           [[ "${actual_cpu}" == "${CPU_DIGEST}" ]] || {
@@ -472,18 +341,9 @@ jobs:
             --tag "${REGISTRY_IMAGE}:sha-${GITHUB_SHA}-cuda" \
             "${REGISTRY_IMAGE}@${CUDA_DIGEST}"
 
-          jq -n \
-            --arg commit "${GITHUB_SHA}" \
-            --arg cpu_fingerprint "${{ needs.prepare.outputs.cpu_fingerprint }}" \
-            --arg cuda_fingerprint "${{ needs.prepare.outputs.cuda_fingerprint }}" \
-            --arg cpu_digest "${CPU_DIGEST}" \
-            --arg cuda_digest "${CUDA_DIGEST}" \
-            '{
-              schemaVersion: 1,
-              commit: $commit,
-              cpu: {fingerprint: $cpu_fingerprint, digest: $cpu_digest},
-              cuda: {fingerprint: $cuda_fingerprint, digest: $cuda_digest}
-            }' > "${RUNNER_TEMP}/backend-images.json"
+          jq '{schemaVersion: 1, commit,
+            cpu: (.cpu | {fingerprint, digest}), cuda: (.cuda | {fingerprint, digest})}' \
+            backend-candidates.json > backend-images.json
 
           printf 'Verified main images\n\n- CPU: `%s@%s`\n- CUDA: `%s@%s`\n' \
             "${REGISTRY_IMAGE}" "${CPU_DIGEST}" \

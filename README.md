@@ -358,14 +358,15 @@ toolkit available.
 
 ### Registry Backend Images
 
-The `Build and Verify Backend Images` workflow fingerprints the actual CPU and
-CUDA build inputs separately and runs their jobs in parallel. Same-repository
-runs publish `candidate-<fingerprint>` and `candidate-<fingerprint>-cuda` images
-and update the bounded canonical CPU/CUDA registry caches; fork pull requests
-only read those caches. Any run with matching build inputs reuses the existing
-candidate instead of rerunning Cargo. CPU candidates require passing tests;
-CUDA candidates can publish independently once their image build passes.
-Successful `main` builds wait for both jobs and publish commit tags:
+The `Build and Verify Backend Images` workflow builds CPU candidates on native
+Linux amd64 and arm64 runners and the CUDA candidate on Linux amd64. Each build
+uses its platform fingerprint to reuse an existing candidate and selects its own
+registry cache. CPU image builds run the backend tests. Same-repository runs
+publish the native candidates and merge the two CPU digests into an index tagged
+`candidate-<hash of ordered child digests>`. Fork PRs can read the caches and
+build missing candidates locally. The candidate record lists the platform
+fingerprints and digests, plus the CPU index digest when published.
+Successful `main` builds promote the CPU index and CUDA candidate to commit tags:
 
 - `ghcr.io/chenglabresearch/ouroboros-autoseg-backend:sha-<commit>`
 - `ghcr.io/chenglabresearch/ouroboros-autoseg-backend:sha-<commit>-cuda`
@@ -388,13 +389,13 @@ stops after five minutes if stalled, leaving the verified candidate usable. Sinc
 scopes PR archives to the PR, `main` can populate its shared archive from an
 already-built registry snapshot after a merge; it does not compile to populate
 that archive. Forks only restore. Saves are skipped when the archive or repository
-budget would be exceeded; the budget check reserves space for the parallel job
+budget would be exceeded; the budget check reserves space for the other native builds
 but cannot serialize unrelated concurrent cache writers. Cargo remains responsible
 for deciding which restored crates and CUDA outputs are reusable.
 
 Version-tag jobs verify those exact commit images, promote their manifests to
 the release tags, and build plugin archives containing the verified digests;
-they do not rebuild the Rust backend. The unsuffixed tags use the CPU runtime
+the release notes record those same digests. The unsuffixed tags use the CPU runtime
 target, and the `-cuda` tags use the CUDA runtime target. The existing
 `backend/compose.yml` remains the local-build fallback.
 `backend/compose.registry.yml` is an opt-in compose file that accepts a prebuilt
